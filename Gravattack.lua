@@ -26,17 +26,23 @@ local TIEMPO_ACTIVAR = 0.75
 local TIEMPO_ACTIVAR_TRAS_SLAM = 0.45
 local TIEMPO_ACTIVAR_HERIDO = 0.25
 local VELOCIDAD_VUELO = 92
+local PITCH_ZONA_MUERTA = 7
+local FACTOR_ATRAS = 0.8
+local FACTOR_LATERAL = 0.92
+local FACTOR_SUBIDA = 0.9
+local FACTOR_PICADA = 1.35
+local SUAVIZADO_ENTRADA = 18
+local RAMPA_ARRANQUE = 0.15
+local FRENADO_ARRASTRE = 2.4
 local VELOCIDAD_CAIDA_PLANEO = 0
 local VELOCIDAD_SUSTENTACION = 0
-local DESCENSO_AL_AVANZAR = 1
 
-local ACEL_HORIZONTAL = 320
-local ACEL_FRENADO = 240
+local ACEL_HORIZONTAL = 300
+local ACEL_FRENADO = 60
 local ACEL_EXCESO_VELOCIDAD = 70
 local GIRO_BOOST_VUELO = 1.0
-local ACEL_VERTICAL_EMPUJAR = 170
-local ACEL_VERTICAL_FRENAR_SOSTENIENDO = 45
-local ACEL_VERTICAL_FRENAR_SUELTO = 170
+local ACEL_VERTICAL_FRENAR_SOSTENIENDO = 25
+local ACEL_VERTICAL_FRENAR_SUELTO = 70
 
 local DISTANCIA_OBJETIVO_SLAM = 30
 local TIEMPO_PEGADO_CABEZA = 0.22
@@ -109,12 +115,8 @@ local EFECTO_ATERRIZAJE_NATURAL = true
 local ALTURA_REF_IMPACTO_NATURAL = 45
 
 local CONTROL_VERTICAL_CON_CAMARA = true
-local ZONA_MUERTA_PITCH = 0.12
 local VELOCIDAD_ASCENSO_MAX = 85
 local VELOCIDAD_PICADA_MAX = 130
-local REDUCCION_H_ASCENSO = 0.15
-local ACEL_ASCENSO = 200
-local ACEL_PICADA = 240
 local VELOCIDAD_BOOST = 1.7
 local TECLA_DASH = Enum.KeyCode.Q
 
@@ -187,7 +189,7 @@ local animCaminar
 local animDashAtras, animDashDer
 
 local fuerzaAttach, fuerzaVel, antiGravedad = nil, nil, nil
-local vuelo = { ult = 0 }
+local vuelo = { ult = 0, wish = Vector3.zero, rampa = 0 }
 
 local dash = { sinSuelo = 0, tipo = "adelante", bufferTipo = "adelante", buffer = 0, fin = 0, listo = 0, dir = Vector3.zero, t0 = 0, dur = 1.2, v0 = 0, c = 0, ult = 0, inerciaFin = 0 }
 local ascenso = { t0 = 0, dur = 0, v0 = 0 }
@@ -212,6 +214,42 @@ local function DireccionCamara(cam)
 	local v = Vector3.new(d.X, y, d.Z)
 
 	return v.Magnitude > 0.01 and v.Unit or d
+end
+
+local function DireccionDash(tipo, cam)
+	if tipo == "adelante" then
+		return DireccionCamara(cam)
+	end
+
+	if tipo == "atras" then
+		return -DireccionCamara(cam)
+	end
+
+	local r = cam.CFrame.RightVector
+	local v = Vector3.new(r.X, 0, r.Z)
+
+	if v.Magnitude < 0.05 then
+		local cr = rootPart and rootPart.CFrame.RightVector or Vector3.xAxis
+
+		v = Vector3.new(cr.X, 0, cr.Z)
+	end
+
+	if v.Magnitude < 0.01 then return nil end
+
+	v = v.Unit
+
+	return tipo == "izq" and -v or v
+end
+
+local function AcercarVector(actual, objetivo, paso)
+	local d = objetivo - actual
+	local m = d.Magnitude
+
+	if m <= paso or m < 1e-4 then
+		return objetivo
+	end
+
+	return actual + d * (paso / m)
 end
 
 local function GirarHacia(actual, deseada, maxRad)
@@ -505,8 +543,10 @@ local function ActualizarFuerzas()
 
 		dash.ult = ahora
 
-		if cam and dash.tipo == "adelante" then
-			local nueva = GirarHacia(dash.dir, DireccionCamara(cam), GIRO_DASH * dtImp)
+		local deseada = cam and DireccionDash(dash.tipo, cam)
+
+		if deseada then
+			local nueva = GirarHacia(dash.dir, deseada, GIRO_DASH * dtImp)
 
 			if EsFinito(nueva) and nueva.Magnitude > 0.5 then
 				dash.dir = nueva
@@ -524,114 +564,123 @@ local function ActualizarFuerzas()
 	local boost = not escribiendo and UserInputService:IsKeyDown(Enum.KeyCode.LeftShift)
 	local mult = boost and VELOCIDAD_BOOST or 1
 
-	local objetivoXZ = Vector3.zero
-	local vertical = 0
-
-	if conInput then
-		local factorH = 1
-		local cam = workspace.CurrentCamera
-
-		if CONTROL_VERTICAL_CON_CAMARA and cam then
-			local look = cam.CFrame.LookVector
-			local plano = Vector3.new(look.X, 0, look.Z)
-
-			if plano.Magnitude > 0.01 then
-				local avance = moveDir:Dot(plano.Unit)
-
-				if avance > 0.3 then
-					local mag = (math.abs(look.Y) - ZONA_MUERTA_PITCH) / (1 - ZONA_MUERTA_PITCH)
-
-					if mag > 0 then
-						if look.Y > 0 then
-							vertical = mag * avance * VELOCIDAD_ASCENSO_MAX * mult
-							factorH = 1 - REDUCCION_H_ASCENSO * mag
-						else
-							vertical = -mag * avance * VELOCIDAD_PICADA_MAX * mult
-						end
-					end
-				end
-			end
-		end
-
-		objetivoXZ = moveDir * VELOCIDAD_VUELO * mult * factorH
-	end
-
-	local objetivoY
-
-	if isHoldingSpace then
-		objetivoY = VELOCIDAD_SUSTENTACION
-	elseif conInput then
-		objetivoY = VELOCIDAD_CAIDA_PLANEO * DESCENSO_AL_AVANZAR
-	else
-		objetivoY = VELOCIDAD_CAIDA_PLANEO
-	end
-
-	if vertical > 0 then
-		objetivoY = math.max(objetivoY, vertical)
-	elseif vertical < 0 then
-		objetivoY = math.min(objetivoY, vertical)
-	end
-
 	local ahora = tick()
 	local dt = ahora - vuelo.ult
 
-	dt = dt > 0.25 and 1 / 60 or math.clamp(dt, 1 / 240, 0.1)
-	vuelo.ult = ahora
-
-	local velH = Vector3.new(velActual.X, 0, velActual.Z)
-	local rapH = velH.Magnitude
-	local aXZ
-
-	if conInput then
-		local rapObj = objetivoXZ.Magnitude
-		local alineado = (rapH > 1 and rapObj > 1) and velH.Unit:Dot(objetivoXZ.Unit) or 1
-
-		if rapH > rapObj + 1 and alineado > 0.5 then
-			aXZ = ACEL_EXCESO_VELOCIDAD
-		else
-			aXZ = ACEL_HORIZONTAL * (1 + GIRO_BOOST_VUELO * (1 - alineado) / 2)
-		end
-	elseif ahora < dash.inerciaFin then
-		aXZ = ACEL_INERCIA_DASH
-	else
-		aXZ = ACEL_FRENADO
+	if dt > 0.25 then
+		vuelo.wish = Vector3.zero
+		vuelo.rampa = 0
+		dt = 1 / 60
 	end
 
-	aXZ = aXZ * (boost and 1.3 or 1)
+	dt = math.clamp(dt, 1 / 240, 0.1)
+	vuelo.ult = ahora
 
-	local aY
+	local cam = workspace.CurrentCamera
+	local look = cam and cam.CFrame.LookVector or rootPart.CFrame.LookVector
+	local plano = Vector3.new(look.X, 0, look.Z)
 
-	if objetivoY < velActual.Y then
-		if vertical < 0 then
-			aY = ACEL_PICADA
+	if plano.Magnitude < 0.01 then
+		local rl = rootPart.CFrame.LookVector
+
+		plano = Vector3.new(rl.X, 0, rl.Z)
+	end
+
+	plano = plano.Magnitude > 0.01 and plano.Unit or Vector3.zAxis
+
+	local derecha = Vector3.new(plano.Z, 0, -plano.X)
+	local adelante = plano
+
+	if CONTROL_VERTICAL_CON_CAMARA then
+		local pitch = math.asin(math.clamp(look.Y, -1, 1))
+		local util = math.max(math.abs(pitch) - math.rad(PITCH_ZONA_MUERTA), 0) * math.sign(pitch)
+
+		adelante = plano * math.cos(util) + Vector3.new(0, math.sin(util), 0)
+	end
+
+	local f = conInput and moveDir:Dot(plano) or 0
+	local s = conInput and moveDir:Dot(derecha) or 0
+	local deseo = adelante * (f * (f < 0 and FACTOR_ATRAS or 1)) + derecha * (s * FACTOR_LATERAL)
+
+	vuelo.wish = vuelo.wish:Lerp(deseo, 1 - math.exp(-dt * SUAVIZADO_ENTRADA))
+
+	local wish = vuelo.wish
+	local hayEntrada = conInput and wish.Magnitude > 0.02
+	local vObj = Vector3.zero
+
+	if hayEntrada then
+		vObj = wish * VELOCIDAD_VUELO * mult
+
+		local ty = vObj.Y
+
+		if ty > 0 then
+			ty = math.min(ty * FACTOR_SUBIDA, VELOCIDAD_ASCENSO_MAX * mult)
 		else
-			aY = isHoldingSpace and ACEL_VERTICAL_FRENAR_SOSTENIENDO or ACEL_VERTICAL_FRENAR_SUELTO
+			ty = math.max(ty * FACTOR_PICADA, -VELOCIDAD_PICADA_MAX * mult)
 		end
+
+		vObj = Vector3.new(vObj.X, ty, vObj.Z)
+	end
+
+	local vel = velActual
+	local rap = vel.Magnitude
+	local nuevaVel
+	local aUsada
+
+	if hayEntrada then
+		vuelo.rampa = math.min(1, vuelo.rampa + dt / RAMPA_ARRANQUE)
+
+		local rapObj = vObj.Magnitude
+		local alineado = (rap > 1 and rapObj > 1) and vel.Unit:Dot(vObj.Unit) or 1
+		local a
+
+		if rap > rapObj + 1 and alineado > 0.5 then
+			a = ACEL_EXCESO_VELOCIDAD
+		else
+			a = ACEL_HORIZONTAL * (1 + GIRO_BOOST_VUELO * (1 - alineado) / 2) * (0.55 + 0.45 * vuelo.rampa)
+		end
+
+		a = a * (boost and 1.3 or 1)
+		nuevaVel = AcercarVector(vel, vObj, a * dt)
+		aUsada = a
 	else
-		aY = vertical > 0 and ACEL_ASCENSO or ACEL_VERTICAL_EMPUJAR
+		vuelo.rampa = math.max(0, vuelo.rampa - dt / 0.1)
+
+		local velH = Vector3.new(vel.X, 0, vel.Z)
+		local aH = ahora < dash.inerciaFin and ACEL_INERCIA_DASH or (ACEL_FRENADO + velH.Magnitude * FRENADO_ARRASTRE)
+		local baseV = isHoldingSpace and ACEL_VERTICAL_FRENAR_SOSTENIENDO or ACEL_VERTICAL_FRENAR_SUELTO
+		local aV = baseV + math.abs(vel.Y) * FRENADO_ARRASTRE
+		local objY = isHoldingSpace and VELOCIDAD_SUSTENTACION or VELOCIDAD_CAIDA_PLANEO
+		local nh = AcercarVector(velH, Vector3.zero, aH * dt)
+		local dy = objY - vel.Y
+		local ny = math.abs(dy) <= aV * dt and objY or vel.Y + math.sign(dy) * aV * dt
+
+		nuevaVel = Vector3.new(nh.X, ny, nh.Z)
+		aUsada = math.max(aH, aV)
 	end
 
 	if ascenso.dur > 0 then
 		local k = (ahora - ascenso.t0) / ascenso.dur
 
 		if k < 1 then
-			objetivoY = math.max(objetivoY, ascenso.v0 * (1 - k) ^ POTENCIA_ASCENSO)
-			aY = ACEL_ASCENSO_BURST
+			local curva = ascenso.v0 * (1 - k) ^ POTENCIA_ASCENSO
+			local base = hayEntrada and vObj.Y or VELOCIDAD_CAIDA_PLANEO
+			local objY = math.max(base, curva)
+			local dy = objY - vel.Y
+			local paso = ACEL_ASCENSO_BURST * dt
+			local ny = math.abs(dy) <= paso and objY or vel.Y + math.sign(dy) * paso
+
+			nuevaVel = Vector3.new(nuevaVel.X, ny, nuevaVel.Z)
+			aUsada = math.max(aUsada, ACEL_ASCENSO_BURST)
 		else
 			ascenso.dur = 0
 		end
 	end
 
-	local deltaH = objetivoXZ - velH
-	local pasoH = aXZ * dt
-	local nuevaH = deltaH.Magnitude <= pasoH and objetivoXZ or velH + deltaH.Unit * pasoH
+	local fMax = masa * aUsada * 2
 
-	local deltaY = objetivoY - velActual.Y
-	local pasoY = aY * dt
-	local nuevaY = math.abs(deltaY) <= pasoY and objetivoY or velActual.Y + math.sign(deltaY) * pasoY
-
-	fuerzaVel.VectorVelocity = Vector3.new(nuevaH.X, nuevaY, nuevaH.Z)
-	fuerzaVel.MaxAxesForce = Vector3.new(masa * aXZ * 2, masa * aY * 2, masa * aXZ * 2)
+	fuerzaVel.VectorVelocity = nuevaVel
+	fuerzaVel.MaxAxesForce = Vector3.new(fMax, fMax, fMax)
 end
 
 local FX = {}
@@ -3292,9 +3341,9 @@ local function MegaPaso(dt)
 			return
 		end
 
-		if dash.tipo == "adelante" then
-			FX.SetDirDash(dash.dir)
+		FX.SetDirDash(dash.dir)
 
+		if dash.tipo == "adelante" then
 			if RevisarAgarre(dt) then return end
 			if not ApuntandoAlObjetivo() and RevisarImpactoSuelo(dt) then return end
 
@@ -3318,32 +3367,6 @@ local function TipoDashPorTeclas()
 	end
 
 	return "adelante"
-end
-
-local function DireccionDash(tipo, cam)
-	if tipo == "adelante" then
-		return DireccionCamara(cam)
-	end
-
-	local l, r = cam.CFrame.LookVector, cam.CFrame.RightVector
-	local v
-
-	if tipo == "atras" then
-		v = Vector3.new(-l.X, 0, -l.Z)
-	elseif tipo == "izq" then
-		v = Vector3.new(-r.X, 0, -r.Z)
-	else
-		v = Vector3.new(r.X, 0, r.Z)
-	end
-
-	if v.Magnitude < 0.05 then
-		local cl, cr = rootPart.CFrame.LookVector, rootPart.CFrame.RightVector
-		local w = (tipo == "atras" and -cl) or (tipo == "izq" and -cr) or cr
-
-		v = Vector3.new(w.X, 0, w.Z)
-	end
-
-	return v.Magnitude > 0.01 and v.Unit or nil
 end
 
 function IniciarDash(tipo)
