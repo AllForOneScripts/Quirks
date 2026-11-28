@@ -94,9 +94,11 @@ local DURACION_SALPICADURA = 0.28
 local DELTA_V_REF = (POTENCIA_ASCENSO + 1) * ALTURA_DESPEGUE / TIEMPO_ASCENSO_DESPEGUE - VELOCIDAD_CAIDA_PLANEO
 
 local VIENTO_ACTIVO = true
-local VIENTO_VEL_MIN = 12
+local VIENTO_VEL_MIN = 6
 local VIENTO_VEL_MAX = 130
-local VIENTO_MAX_RAYAS = 18
+local VIENTO_RAYAS = 8
+local VIENTO_VIDA = 0.3
+local VIENTO_LARGO_MAX = 28
 local DURACION_IMPACTO = 0.3
 local RADIO_IMPACTO = 6
 
@@ -116,7 +118,7 @@ local ACEL_PICADA = 240
 local VELOCIDAD_BOOST = 1.7
 local TECLA_DASH = Enum.KeyCode.Q
 
-local DISTANCIA_DASH = 215
+local DISTANCIA_DASH = 250
 local DURACION_DASH = 0.8
 local VELOCIDAD_SALIDA_DASH = 70
 local ACEL_INERCIA_DASH = 50
@@ -126,9 +128,9 @@ local ZONA_MUERTA_Y_DASH = 0.15
 local ESCALA_ONDA_MEGA = 0.55
 local ENFRIAMIENTO_DASH = 0.35
 local DISTANCIA_DASH_ATRAS = 100
-local DURACION_DASH_ATRAS = 0.9
-local DISTANCIA_DASH_LATERAL = 75
-local DURACION_DASH_LATERAL = 0.8
+local DURACION_DASH_ATRAS = 0.51
+local DISTANCIA_DASH_LATERAL = 100
+local DURACION_DASH_LATERAL = 0.51
 local BUFFER_DASH = 0.18
 local ACEL_DASH = 100000
 
@@ -136,13 +138,25 @@ local AGARRE_ACTIVO = true
 local AGARRE_DISTANCIA = 14
 local AGARRE_ANTICIPACION = 0.05
 local AGARRE_TOLERANCIA = 12
-local AGARRE_DURACION = 0.15
-local AGARRE_DETRAS = true
-local AGARRE_RADIO = 4.5
-local AGARRE_AJUSTE_Y = 0
+local AGARRE_DURACION = 0.2
+local AGARRE_DISTANCIA_ATRAS = 2.8
+local AGARRE_ALTURA = 0
 local AGARRE_SOLTAR_RETROCEDER = true
-local AGARRE_RIGIDEZ = 60
 local AGARRE_MARGEN_VACIO = 80
+local AGARRE_MAX_TOTAL = 1.6
+local AGARRE_PRED_MIN = 0.03
+local AGARRE_PRED_MAX = 0.12
+local AGARRE_PRED_DIST = 4
+local AGARRE_PRED_CAIDA = 3
+local AGARRE_VEL_SANA = 70
+local AGARRE_CAIDA_DISPARO = 20
+local AGARRE_CAIDA_ATERRIZA = 4
+local AGARRE_CAIDA_CABEZA_TIEMPO = 0.22
+local AGARRE_CAIDA_VEL_CABEZA = -20
+local AGARRE_CAIDA_VEL_SUELTA = -140
+local AGARRE_ALCANCE_VERTICAL = 3
+local AGARRE_MARGEN_SUELO = 0.75
+local AGARRE_AJUSTE_CABEZA = -3.5
 
 local IMPACTO_VEL_Y_MIN = 30
 local IMPACTO_ESCALA_VEL = 0.45
@@ -175,7 +189,7 @@ local animDashAtras, animDashDer
 local fuerzaAttach, fuerzaVel, antiGravedad = nil, nil, nil
 local vuelo = { ult = 0 }
 
-local dash = { tipo = "adelante", bufferTipo = "adelante", buffer = 0, fin = 0, listo = 0, dir = Vector3.zero, t0 = 0, dur = 1.2, v0 = 0, c = 0, ult = 0, inerciaFin = 0 }
+local dash = { sinSuelo = 0, tipo = "adelante", bufferTipo = "adelante", buffer = 0, fin = 0, listo = 0, dir = Vector3.zero, t0 = 0, dur = 1.2, v0 = 0, c = 0, ult = 0, inerciaFin = 0 }
 local ascenso = { t0 = 0, dur = 0, v0 = 0 }
 
 local function IniciarAscenso(altura, dur)
@@ -964,7 +978,27 @@ do
 
 		if not vivo then
 			cono.activo = false
+			OcultarAnillos(anillosCono)
+			PonerAnillo(salpicadura, CFrame.identity, 1, 0)
 		end
+	end
+
+	local limpieza = { n = 0 }
+
+	local function ProgramarLimpieza()
+		limpieza.n += 1
+
+		local mi = limpieza.n
+
+		task.delay(2.5, function()
+			if limpieza.n ~= mi then return end
+
+			for _, e in ipairs({ emisorHumoImpacto, emisorChispasImpacto, emisorAire, emisorChispasAire }) do
+				pcall(function()
+					e:Clear()
+				end)
+			end
+		end)
 	end
 
 	local function Aterrizar(pos, s)
@@ -976,6 +1010,7 @@ do
 		parteImpacto.CFrame = CFrame.new(pos + Vector3.new(0, 0.15, 0))
 		emisorHumoImpacto:Emit(math.floor(8 * s + 0.5))
 		emisorChispasImpacto:Emit(math.floor(10 * s + 0.5))
+		ProgramarLimpieza()
 	end
 
 	local function RenderImpacto(dt)
@@ -1015,6 +1050,9 @@ do
 		onda.s = s
 		onda.pos = pies
 
+		OcultarAnillos(anillosCono)
+		PonerAnillo(salpicadura, CFrame.identity, 1, 0)
+
 		cono.activo = true
 		cono.t = 0
 		cono.s = s
@@ -1029,6 +1067,7 @@ do
 		parteAire.CFrame = CFrame.new(pies)
 		emisorAire:Emit(math.floor(12 * s + 0.5))
 		emisorChispasAire:Emit(math.floor(10 * s + 0.5))
+		ProgramarLimpieza()
 
 		rayParams.FilterDescendantsInstances = { character, carpeta }
 
@@ -1336,92 +1375,116 @@ do
 		end)
 	end
 
-	E.viento = { acum = 0, libres = {}, vivos = {} }
+	E.viento = { rayas = {}, fase = 0 }
 
-	function E.TomarRaya()
-		local r = table.remove(E.viento.libres)
+	local function CrearRayaViento(i)
+		local parte = NuevaParte("VientoRaya")
+		parte.Size = Vector3.new(0.2, 0.2, 0.2)
 
-		if r and r.p.Parent then
-			return r
-		end
+		local a0 = Instance.new("Attachment")
+		a0.Position = Vector3.new(0, 0.22, 0)
+		a0.Parent = parte
 
-		local p = E.ParteNeon(Color3.fromRGB(255, 255, 255), 1)
-		p.Name = "VientoRaya"
-		p.Parent = carpeta
+		local a1 = Instance.new("Attachment")
+		a1.Position = Vector3.new(0, -0.22, 0)
+		a1.Parent = parte
 
-		return { p = p, t = 0, vida = 0.3, op = 0.5 }
+		local estela = Instance.new("Trail")
+		estela.Attachment0 = a0
+		estela.Attachment1 = a1
+		estela.Lifetime = VIENTO_VIDA
+		estela.MinLength = 0.05
+		estela.FaceCamera = true
+		estela.LightEmission = 0.35
+		estela.LightInfluence = 0
+		estela.Color = ColorSequence.new(Color3.fromRGB(255, 255, 255), Color3.fromRGB(228, 234, 245))
+		estela.WidthScale = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 1),
+			NumberSequenceKeypoint.new(1, 0),
+		})
+		estela.Transparency = NumberSequence.new(0.8, 1)
+		estela.Enabled = false
+		estela.Parent = parte
+
+		local azar = (i * 0.6180339) % 1
+
+		return {
+			parte = parte,
+			estela = estela,
+			ang = (i - 1) / VIENTO_RAYAS * math.pi * 2,
+			radio = 1.5 + 1.8 * ((azar * 7) % 1),
+			altura = -1.4 + 3.0 * ((azar * 13) % 1),
+			vidaMul = 0.7 + 0.5 * ((azar * 5) % 1),
+			activo = false,
+			opacidad = -1,
+			vida = -1,
+			ancho = -1,
+		}
 	end
 
 	function E.RenderViento(dt)
 		local v = E.viento
 
-		for i = #v.vivos, 1, -1 do
-			local r = v.vivos[i]
+		local activo = VIENTO_ACTIVO
+			and (isFloating or isSlamming or mega.activo or mega.agarre ~= nil)
+			and rootPart and rootPart.Parent and humanoid and humanoid.Health > 0
 
-			r.t += dt
+		local rapidez = activo and math.abs(rootPart.AssemblyLinearVelocity.Y) or 0
 
-			local k = r.t / r.vida
-
-			if k >= 1 or not r.p.Parent then
-				if r.p.Parent then
-					r.p.Transparency = 1
-					table.insert(v.libres, r)
+		if not activo or rapidez < VIENTO_VEL_MIN then
+			for _, r in ipairs(v.rayas) do
+				if r.activo then
+					r.estela.Enabled = false
+					r.activo = false
 				end
+			end
 
-				table.remove(v.vivos, i)
-			else
-				r.p.Transparency = r.op + (1 - r.op) * k * k
+			return
+		end
+
+		if #v.rayas == 0 then
+			for i = 1, VIENTO_RAYAS do
+				v.rayas[i] = CrearRayaViento(i)
 			end
 		end
 
-		local activo = VIENTO_ACTIVO and (isFloating or isSlamming) and rootPart and rootPart.Parent
-			and humanoid and humanoid.Health > 0
-
-		if not activo then
-			v.acum = 0
-			return
-		end
-
-		local vy = rootPart.AssemblyLinearVelocity.Y
-		local rapidez = math.abs(vy)
-
-		if rapidez < VIENTO_VEL_MIN then
-			v.acum = 0
-			return
-		end
-
 		local k = math.clamp((rapidez - VIENTO_VEL_MIN) / math.max(VIENTO_VEL_MAX - VIENTO_VEL_MIN, 1), 0, 1)
-		local intervalo = 0.12 - 0.085 * k
 
-		v.acum += dt
+		v.fase += (0.9 + 2.6 * k) * dt
 
-		if v.acum < intervalo then return end
-
-		local n = math.min(math.floor(v.acum / intervalo), 3)
-
-		v.acum = 0
-
-		local signo = vy > 0 and 1 or -1
+		local opacidad = 0.82 - 0.55 * k
+		local ancho = 0.45 + 0.55 * k
 		local base = rootPart.Position
 
-		for _ = 1, n do
-			if #v.vivos >= VIENTO_MAX_RAYAS then break end
+		for _, r in ipairs(v.rayas) do
+			local ang = r.ang + v.fase
 
-			local r = E.TomarRaya()
-			local ang = math.random() * math.pi * 2
-			local radio = E.Az(3.2, 9)
-			local adelante = E.Az(4, 10 + 26 * k)
-			local largo = (2.5 + 11.5 * k) * E.Az(0.7, 1.25)
-			local grosor = 0.05 + 0.05 * k
+			r.parte.CFrame = CFrame.new(base + Vector3.new(math.cos(ang) * r.radio, r.altura, math.sin(ang) * r.radio))
 
-			r.p.Size = Vector3.new(grosor, largo, grosor)
-			r.p.CFrame = CFrame.new(base + Vector3.new(math.cos(ang) * radio, signo * adelante, math.sin(ang) * radio))
-			r.op = 0.5 - 0.25 * k + E.Az(0, 0.12)
-			r.p.Transparency = r.op
-			r.t = 0
-			r.vida = 0.28 + 0.12 * math.random()
+			if not r.activo then
+				r.estela.Enabled = true
+				r.activo = true
+			end
 
-			table.insert(v.vivos, r)
+			local vida = math.min(VIENTO_VIDA * r.vidaMul * (0.35 + 0.65 * k), VIENTO_LARGO_MAX / rapidez)
+
+			if math.abs(r.vida - vida) > 0.012 then
+				r.vida = vida
+				r.estela.Lifetime = vida
+			end
+
+			if math.abs(r.opacidad - opacidad) > 0.03 then
+				r.opacidad = opacidad
+				r.estela.Transparency = NumberSequence.new(opacidad, 1)
+			end
+
+			if math.abs(r.ancho - ancho) > 0.03 then
+				r.ancho = ancho
+				r.estela.WidthScale = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, ancho),
+					NumberSequenceKeypoint.new(1, 0),
+				})
+			end
 		end
 	end
 
@@ -1621,7 +1684,7 @@ do
 
 	function FX.Destruir()
 		E.impulso.activo = false
-		E.viento = { acum = 0, libres = {}, vivos = {} }
+		E.viento = { rayas = {}, fase = 0 }
 		E.anillosElec = {}
 		E.poolAnillos = {}
 
@@ -1936,7 +1999,7 @@ local function EfectosAterrizaje(posicion, velocidad)
 		parteFX.Parent = workspace
 
 		local destello = Instance.new("PointLight")
-		destello.Color = COLOR_AFO_CLARO
+		destello.Color = Color3.fromRGB(255, 248, 190)
 		destello.Range = 40 * multEscala
 		destello.Brightness = 15 * multEscala
 		destello.Shadows = true
@@ -2022,11 +2085,11 @@ local function EfectosAterrizaje(posicion, velocidad)
 			if temprano then
 				materialImpacto = temprano.Material
 				local c = InfoSuelo(temprano)
-				polvoBase = c:Lerp(COLOR_AFO, 0.12)
+				polvoBase = c:Lerp(Color3.new(1, 1, 1), 0.18)
 			end
 		end
 
-		local polvoClaro = polvoBase:Lerp(COLOR_AFO_CLARO, 0.2)
+		local polvoClaro = polvoBase:Lerp(Color3.new(1, 1, 1), 0.2)
 		local polvoOscuro = polvoBase:Lerp(Color3.new(0, 0, 0), 0.25)
 
 		local esCristal = materialImpacto == Enum.Material.Glass
@@ -2712,10 +2775,44 @@ end
 
 local tokenAnimDash = 0
 
-local function ReproducirAnimDash(tipo)
-	local pista = (tipo == "der") and animDashDer or animDashAtras
+local function PistaDash(tipo)
+	local derecha = tipo == "der"
+	local pista = derecha and animDashDer or animDashAtras
 
-	if not pista then return end
+	if pista then return pista end
+
+	local an = animator or (humanoid and humanoid:FindFirstChildOfClass("Animator"))
+
+	if not an then return nil end
+
+	local anim = Instance.new("Animation")
+	anim.AnimationId = derecha and IDS_MEGA.dash_der or IDS_MEGA.dash_atras
+
+	local ok, nueva = pcall(function()
+		return an:LoadAnimation(anim)
+	end)
+
+	if not ok or not nueva then return nil end
+
+	nueva.Priority = Enum.AnimationPriority.Action4
+	nueva.Looped = false
+
+	if derecha then
+		animDashDer = nueva
+	else
+		animDashAtras = nueva
+	end
+
+	return nueva
+end
+
+local function ReproducirAnimDash(tipo)
+	local pista = PistaDash(tipo)
+
+	if not pista then
+		warn("[Gravattack] no se pudo cargar la animacion del dash (" .. tostring(tipo) .. ")")
+		return
+	end
 
 	tokenAnimDash += 1
 
@@ -2729,6 +2826,26 @@ local function ReproducirAnimDash(tipo)
 		end
 
 		if miToken ~= tokenAnimDash or not mega.activo then return end
+
+		if pista.Length == 0 then
+			warn("[Gravattack] la animacion del dash no cargo (" .. tostring(tipo) .. "); se recargara en el siguiente dash")
+
+			if tipo == "der" then
+				animDashDer = nil
+			else
+				animDashAtras = nil
+			end
+
+			return
+		end
+
+		if animImpacto and animImpacto.IsPlaying then
+			animImpacto:Stop(0.04)
+		end
+
+		if animDespertar and animDespertar.IsPlaying then
+			animDespertar:Stop(0.04)
+		end
 
 		pcall(function()
 			if pista.IsPlaying then
@@ -2772,24 +2889,80 @@ local function PosicionEnVacio(pos)
 	return pos.Y < workspace.FallenPartsDestroyHeight + AGARRE_MARGEN_VACIO
 end
 
+local function ResolverObjetivoLock(valor)
+	if not valor then return nil end
+
+	local plr
+
+	if typeof(valor) == "Instance" then
+		if valor:IsA("Player") then
+			plr = valor
+		elseif valor:IsA("Model") then
+			plr = Players:GetPlayerFromCharacter(valor)
+		elseif valor:IsA("BasePart") then
+			local modelo = valor:FindFirstAncestorOfClass("Model")
+
+			plr = modelo and Players:GetPlayerFromCharacter(modelo)
+		end
+	elseif type(valor) == "string" then
+		local nombre = (valor:gsub("^@", "")):lower()
+
+		for _, p in ipairs(Players:GetPlayers()) do
+			if p.Name:lower() == nombre or p.DisplayName:lower() == nombre then
+				plr = p
+				break
+			end
+		end
+	elseif type(valor) == "table" then
+		return ResolverObjetivoLock(valor.player or valor.targetPlayer or valor.character or valor.targetCharacter
+			or valor.root or valor.targetRoot or valor.target)
+	end
+
+	if not plr or plr == player then return nil end
+
+	local ch = plr.Character
+	local r = ch and ch:FindFirstChild("HumanoidRootPart")
+	local h = ch and ch:FindFirstChildOfClass("Humanoid")
+
+	if r and h and h.Health > 0 then
+		return r
+	end
+
+	return nil
+end
+
 local function ObtenerObjetivoLock()
 	if not (character and rootPart) then return nil end
 
 	local act = character:FindFirstChild("AFO_LockActive")
 	local tgt = character:FindFirstChild("AFO_LockedTarget")
 
-	if not (act and tgt and act.Value == true and typeof(tgt.Value) == "Instance") then return nil end
+	if act and tgt then
+		if act.Value == true then
+			return ResolverObjetivoLock(tgt.Value)
+		end
 
-	local jug = tgt.Value
+		return nil
+	end
 
-	if jug == player then return nil end
+	local api = rawget(ENV, "AFO_LOCK_API")
 
-	local ch = jug:IsA("Player") and jug.Character or (jug:IsA("Model") and jug or nil)
-	local hum = ch and ch:FindFirstChildOfClass("Humanoid")
-	local r = ch and ch:FindFirstChild("HumanoidRootPart")
+	if type(api) == "table" and type(api.GetStatus) == "function" then
+		local ok, estado = pcall(api.GetStatus)
 
-	if hum and r and hum.Health > 0 then
-		return r
+		if ok and type(estado) == "table" and estado.lockActive == true then
+			local objetivo = estado.target or estado.targetPlayer or estado.targetCharacter or estado.targetName
+
+			if type(api.GetTarget) == "function" then
+				local ok2, objetivo2 = pcall(api.GetTarget)
+
+				if ok2 and objetivo2 then
+					objetivo = objetivo2
+				end
+			end
+
+			return ResolverObjetivoLock(objetivo)
+		end
 	end
 
 	return nil
@@ -2811,31 +2984,83 @@ local function QuiereRetroceder()
 	return md.Unit:Dot(plano.Unit) < -0.5
 end
 
+local pingCache = { v = 0, t = 0 }
+
+local function ObtenerPing()
+	local ahora = os.clock()
+
+	if ahora - pingCache.t >= 0.25 then
+		pingCache.t = ahora
+
+		local ok, p = pcall(player.GetNetworkPing, player)
+
+		if ok and type(p) == "number" and p == p then
+			pingCache.v = p
+		end
+	end
+
+	return pingCache.v
+end
+
+local function PrediccionObjetivo(troot)
+	local vel = troot.AssemblyLinearVelocity
+
+	if not EsFinito(vel) then
+		vel = Vector3.zero
+	end
+
+	if vel.Magnitude > AGARRE_VEL_SANA then
+		vel = vel.Unit * AGARRE_VEL_SANA
+	end
+
+	local t = math.clamp(ObtenerPing(), AGARRE_PRED_MIN, AGARRE_PRED_MAX)
+	local plano = Vector3.new(vel.X, 0, vel.Z) * t
+
+	if plano.Magnitude > AGARRE_PRED_DIST then
+		plano = plano.Unit * AGARRE_PRED_DIST
+	end
+
+	local dy = math.clamp(vel.Y * t, -AGARRE_PRED_CAIDA, 0)
+	local base = troot.Position
+
+	return Vector3.new(base.X + plano.X, base.Y + dy, base.Z + plano.Z)
+end
+
 local function SoltarAgarre()
-	if not mega.agarre then return end
+	local ag = mega.agarre
+
+	if not ag then return end
 
 	mega.agarre = nil
 
+	if rootPart and rootPart.Parent then
+		local v = ag.vel or Vector3.zero
+
+		rootPart.AssemblyLinearVelocity = Vector3.new(v.X, 0, v.Z)
+	end
+
 	dash.inerciaFin = tick() + INERCIA_DASH
+	dash.sinSuelo = tick() + 0.45
 end
 
 local function IniciarAgarre(troot)
-	local tpos = troot.Position
-	local lado
+	local ahora = tick()
+	local params = RaycastParams.new()
 
-	if AGARRE_DETRAS then
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = { character, troot.Parent }
+	params.RespectCanCollide = true
 
-		local atras = -troot.CFrame.LookVector
-
-		lado = Vector3.new(atras.X, 0, atras.Z)
-	else
-
-		lado = Vector3.new(rootPart.Position.X - tpos.X, 0, rootPart.Position.Z - tpos.Z)
-	end
-
-	lado = lado.Magnitude > 0.01 and lado.Unit or Vector3.zAxis
-
-	mega.agarre = { t0 = tick(), root = troot, vel = troot.AssemblyLinearVelocity, lado = lado, primera = true }
+	mega.agarre = {
+		t0 = ahora,
+		root = troot,
+		vel = troot.AssemblyLinearVelocity,
+		caida = rootPart.Position.Y - troot.Position.Y >= AGARRE_CAIDA_DISPARO,
+		fase = "cabeza",
+		cabezaHasta = ahora + AGARRE_CAIDA_CABEZA_TIEMPO,
+		tSuelta = 0,
+		params = params,
+	}
 
 	mega.activo = false
 	dash.fin = 0
@@ -2843,7 +3068,7 @@ local function IniciarAgarre(troot)
 	PonerPoseBrazos(false)
 	FX.FinDash()
 
-	pcall(FX.AnilloShigaraki, tpos, dash.dir, 1, 5, 0.25, 0.3, 0)
+	pcall(FX.AnilloShigaraki, troot.Position, dash.dir, 1, 5, 0.25, 0.3, 0)
 end
 
 local function RevisarAgarre(dt)
@@ -2880,50 +3105,120 @@ local function RevisarAgarre(dt)
 	return true
 end
 
+local function ApuntandoAlObjetivo()
+	if not AGARRE_ACTIVO then return false end
+
+	local troot = ObtenerObjetivoLock()
+
+	if not troot then return false end
+
+	local vel = rootPart.AssemblyLinearVelocity
+	local rapidez = vel.Magnitude
+
+	if rapidez < 1 then return false end
+
+	local dirV = vel / rapidez
+	local hacia = troot.Position - rootPart.Position
+	local avance = hacia:Dot(dirV)
+
+	if avance <= 0 or hacia.Magnitude > 250 then return false end
+
+	return (hacia - dirV * avance).Magnitude <= AGARRE_TOLERANCIA * 2
+end
+
 local function PasoAgarre(dt)
 	local ag = mega.agarre
 	local troot = ag.root
+	local ahora = tick()
 
-	if AGARRE_SOLTAR_RETROCEDER and QuiereRetroceder() then
+	if (AGARRE_SOLTAR_RETROCEDER and QuiereRetroceder())
+		or not (troot and troot.Parent)
+		or ahora - ag.t0 >= AGARRE_MAX_TOTAL
+		or PosicionEnVacio(troot.Position)
+		or PosicionEnVacio(rootPart.Position) then
 		SoltarAgarre()
 		return
 	end
 
-	if not (troot and troot.Parent) or tick() - ag.t0 >= AGARRE_DURACION
-		or PosicionEnVacio(troot.Position) or PosicionEnVacio(rootPart.Position)
-		or (troot.Position - rootPart.Position).Magnitude > (AGARRE_DISTANCIA + 300) then
+	local pred = PrediccionObjetivo(troot)
+
+	if not EsFinito(pred) then
 		SoltarAgarre()
 		return
 	end
 
-	ag.vel = troot.AssemblyLinearVelocity
+	local miPos = rootPart.Position
+	local dif = miPos.Y - troot.Position.Y
+	local nuevaPos
+	local velObj
 
-	local deseada = troot.Position + ag.lado * AGARRE_RADIO + Vector3.new(0, AGARRE_AJUSTE_Y, 0)
-
-	if ag.primera then
-		ag.primera = false
-
-		local salto = deseada - rootPart.Position
-		local res = salto.Magnitude > 0.5 and workspace:Raycast(rootPart.Position, salto, ParamsPersonaje()) or nil
-
-		if res and not res.Instance:IsDescendantOf(troot.Parent) then
-			deseada = res.Position - salto.Unit * 2.5
+	if ag.caida then
+		if ag.fase == "cabeza" and ahora >= ag.cabezaHasta then
+			ag.fase = "suelta"
+			ag.tSuelta = ahora
 		end
 
-		ag.local_ = troot.CFrame:PointToObjectSpace(deseada)
+		if ag.fase == "cabeza" then
+			local cabeza = troot.Parent:FindFirstChild("Head")
+			local posCabeza = cabeza and cabeza.Position or (troot.Position + Vector3.new(0, troot.Size.Y, 0))
+			local alturaPies = humanoid.HipHeight + rootPart.Size.Y / 2 + 0.15
+			local altura = alturaPies + AGARRE_AJUSTE_CABEZA
+			local entradaY = math.max(posCabeza.Y + altura, troot.Position.Y + AGARRE_ALCANCE_VERTICAL)
+			local suelo = workspace:Raycast(posCabeza + Vector3.new(0, 3, 0), Vector3.new(0, -10000, 0), ag.params)
+
+			if suelo then
+				entradaY = math.max(entradaY, suelo.Position.Y + AGARRE_ALCANCE_VERTICAL + AGARRE_MARGEN_SUELO)
+			end
+
+			nuevaPos = Vector3.new(pred.X, entradaY, pred.Z)
+			velObj = Vector3.new(0, AGARRE_CAIDA_VEL_CABEZA, 0)
+		else
+			if dif <= AGARRE_CAIDA_ATERRIZA then
+				SoltarAgarre()
+				return
+			end
+
+			nuevaPos = Vector3.new(pred.X, miPos.Y, pred.Z)
+			velObj = Vector3.new(0, AGARRE_CAIDA_VEL_SUELTA, 0)
+		end
+	else
+		if ahora - ag.t0 >= AGARRE_DURACION then
+			SoltarAgarre()
+			return
+		end
+
+		local look = troot.CFrame.LookVector
+		local plano = Vector3.new(look.X, 0, look.Z)
+
+		plano = plano.Magnitude > 0.01 and plano.Unit or Vector3.zAxis
+
+		nuevaPos = Vector3.new(
+			pred.X - plano.X * AGARRE_DISTANCIA_ATRAS,
+			pred.Y + AGARRE_ALTURA,
+			pred.Z - plano.Z * AGARRE_DISTANCIA_ATRAS
+		)
+
+		local tv = troot.AssemblyLinearVelocity
+
+		velObj = Vector3.new(tv.X, 0, tv.Z)
 	end
 
-	local destino = troot.CFrame:PointToWorldSpace(ag.local_)
-
-	local nueva = rootPart.Position:Lerp(destino, 1 - math.exp(-AGARRE_RIGIDEZ * dt))
-
-	if not EsFinito(nueva) then
+	if not EsFinito(nuevaPos) then
 		SoltarAgarre()
 		return
 	end
 
-	rootPart.CFrame = CFrame.lookAt(nueva, Vector3.new(troot.Position.X, nueva.Y, troot.Position.Z))
-	rootPart.AssemblyLinearVelocity = ag.vel
+	ag.vel = velObj
+
+	local mira = Vector3.new(pred.X, nuevaPos.Y, pred.Z)
+
+	if (mira - nuevaPos).Magnitude > 0.05 then
+		rootPart.CFrame = CFrame.lookAt(nuevaPos, mira)
+	else
+		rootPart.CFrame = CFrame.new(nuevaPos) * rootPart.CFrame.Rotation
+	end
+
+	rootPart.AssemblyLinearVelocity = velObj
 	rootPart.AssemblyAngularVelocity = Vector3.zero
 end
 
@@ -3000,8 +3295,8 @@ local function MegaPaso(dt)
 		if dash.tipo == "adelante" then
 			FX.SetDirDash(dash.dir)
 
-			if RevisarImpactoSuelo(dt) then return end
 			if RevisarAgarre(dt) then return end
+			if not ApuntandoAlObjetivo() and RevisarImpactoSuelo(dt) then return end
 
 			PonerPoseBrazos((tick() - dash.t0) / math.max(dash.dur, 0.05) < 0.6)
 		end
@@ -3092,6 +3387,7 @@ function IniciarDash(tipo)
 	dash.v0, dash.c = ResolverImpulso(distancia, dash.dur, VELOCIDAD_SALIDA_DASH)
 	dash.fin = ahora + dash.dur
 	dash.inerciaFin = dash.fin + INERCIA_DASH
+	dash.sinSuelo = dash.fin + 0.4
 	dash.listo = ahora + ENFRIAMIENTO_DASH
 
 	mega.activo = true
@@ -3639,7 +3935,7 @@ function M.Start(Keys)
 		end
 
 		if isFloating then
-			if EstaEnElSuelo() then
+			if not mega.agarre and not mega.activo and tick() >= dash.sinSuelo and EstaEnElSuelo() then
 				tSuelo += dt
 
 				if tSuelo > 0.08 then
