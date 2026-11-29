@@ -25,7 +25,7 @@ return {
         Duration = 5,
         DisplayName = "Bakugo Supreme Nuker",
 -- Dodge Anims
-        Mode = "Random",
+        Mode = "Ghost",
         Mute = false,
     },
     Bakugo_Supreme_Awakening = {
@@ -34,7 +34,7 @@ return {
         Duration = 4.5,
         DisplayName = "Bakugo Supreme Awakening",
 -- Dodge Anims
-        Mode = "Random",
+        Mode = "Ghost",
         Mute = false,
     },
     Dabi_Ultimate_Grab = {
@@ -54,7 +54,7 @@ return {
         Distance = 40,
         DisplayName = "Dabi Awakening",
 -- Dodge Anims
-        Mode = "Random",
+        Mode = "Ghost",
         Mute = false,
     },
     Dabi_Ultimate_Rush = {
@@ -74,7 +74,7 @@ return {
         Distance = 50,
         DisplayName = "Dabi Ultimate Eruption",
 -- Dodge Anims
-        Mode = "Random",
+        Mode = "Ghost",
         Mute = false,
     },
     Deku_Ultimate_1000000 = {
@@ -84,7 +84,7 @@ return {
         Distance = 300,
         DisplayName = "Deku Ultimate 1000000%",
 -- Dodge Anims
-        Mode = "Random",
+        Mode = "Ghost",
         Mute = false,
     },
     Deku_Ultimate_Combo = {
