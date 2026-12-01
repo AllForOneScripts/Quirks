@@ -479,32 +479,94 @@ local function UltraMotorKey(UltraRootInstance, UltraMotor)
     return table.concat(UltraNames, "/")
 end
 
-local function UltraCaptureMotors(UltraCharacter, UltraHumanoid, UltraRoot)
-    if not UltraCharacter or M.Stun.IsHardStunned(UltraCharacter, UltraHumanoid, UltraRoot) then return end
-    local UltraCache = {}
-    for _, UltraMotor in ipairs(UltraCharacter:GetDescendants()) do
-        if UltraMotor:IsA("Motor6D") and UltraMotor.Enabled then
-            UltraCache[UltraMotorKey(UltraCharacter, UltraMotor)] = { C0 = UltraMotor.C0, C1 = UltraMotor.C1 }
-        end
+local function UltraFindByKey(UltraRootInstance, UltraKey)
+    local UltraNode = UltraRootInstance
+    if UltraKey == "" then return UltraNode end
+    for _, UltraName in ipairs(string.split(UltraKey, "/")) do
+        UltraNode = UltraNode and UltraNode:FindFirstChild(UltraName)
+        if not UltraNode then return nil end
     end
-    UltraMotorCache, UltraMotorCacheChar = UltraCache, UltraCharacter
+    return UltraNode
 end
 
+-- Guarda la definicion COMPLETA de cada joint (clase, partes, C0, C1) mientras no hay stun. Se FUSIONA
+-- (no se reemplaza): si el ragdoll destruye o desactiva un joint, su definicion limpia sigue guardada.
+local function UltraCaptureMotors(UltraCharacter, UltraHumanoid, UltraRoot)
+    if not UltraCharacter or M.Stun.IsHardStunned(UltraCharacter, UltraHumanoid, UltraRoot) then return end
+    if UltraMotorCacheChar ~= UltraCharacter then UltraMotorCache, UltraMotorCacheChar = {}, UltraCharacter end
+    for _, UltraJoint in ipairs(UltraCharacter:GetDescendants()) do
+        if (UltraJoint:IsA("Motor6D") or UltraJoint:IsA("Weld")) and UltraJoint.Enabled
+            and UltraJoint.Part0 and UltraJoint.Part1
+            and UltraJoint.Part0:IsDescendantOf(UltraCharacter) and UltraJoint.Part1:IsDescendantOf(UltraCharacter) then
+            UltraMotorCache[UltraMotorKey(UltraCharacter, UltraJoint)] = {
+                Class = UltraJoint.ClassName, Name = UltraJoint.Name,
+                ParentKey = UltraJoint.Parent and UltraMotorKey(UltraCharacter, UltraJoint.Parent) or "",
+                P0 = UltraMotorKey(UltraCharacter, UltraJoint.Part0), P1 = UltraMotorKey(UltraCharacter, UltraJoint.Part1),
+                C0 = UltraJoint.C0, C1 = UltraJoint.C1,
+            }
+        end
+    end
+end
+
+-- Deja el clon limpio aunque el cuerpo este en pleno ragdoll: quita constraints, y RECONSTRUYE los joints
+-- (los recrea si el ragdoll los destruyo, los reactiva y repone partes/C0/C1) y coloca cada pieza en su
+-- sitio con cinematica directa desde la raiz, sin esperar a que la fisica los junte.
 local function UltraSanitizeClone(UltraCharacter, UltraClone)
-    local UltraCache = (UltraMotorCacheChar == UltraCharacter) and UltraMotorCache or nil
+    local UltraCache = (UltraMotorCacheChar == UltraCharacter) and UltraMotorCache or {}
     for _, UltraInstance in ipairs(UltraClone:GetDescendants()) do
         if UltraInstance:IsA("Constraint") then
             UltraInstance:Destroy()
-        elseif UltraInstance:IsA("Motor6D") then
-            UltraInstance.Enabled = true
-            local UltraSaved = UltraCache and UltraCache[UltraMotorKey(UltraClone, UltraInstance)]
-            if UltraSaved then UltraInstance.C0 = UltraSaved.C0; UltraInstance.C1 = UltraSaved.C1 end
-            UltraInstance.Transform = CFrame.new()
-        elseif UltraInstance:IsA("Weld") or UltraInstance:IsA("WeldConstraint") then
-            UltraInstance.Enabled = true
         elseif UltraInstance:IsA("Humanoid") then
             UltraInstance.PlatformStand = false
             UltraInstance.Sit = false
+        elseif UltraInstance:IsA("Motor6D") then
+            UltraInstance.Enabled = true
+            UltraInstance.Transform = CFrame.new()
+        elseif UltraInstance:IsA("Weld") then
+            UltraInstance.Enabled = true
+        end
+    end
+
+    local UltraResolved = {}
+    for _, UltraDef in pairs(UltraCache) do
+        local UltraParent = UltraFindByKey(UltraClone, UltraDef.ParentKey)
+        local UltraP0, UltraP1 = UltraFindByKey(UltraClone, UltraDef.P0), UltraFindByKey(UltraClone, UltraDef.P1)
+        if UltraParent and UltraP0 and UltraP1 and UltraP0:IsA("BasePart") and UltraP1:IsA("BasePart") then
+            local UltraJoint
+            for _, UltraChild in ipairs(UltraParent:GetChildren()) do
+                if UltraChild.Name == UltraDef.Name and UltraChild.ClassName == UltraDef.Class then UltraJoint = UltraChild; break end
+            end
+            if not UltraJoint then
+                UltraJoint = Instance.new(UltraDef.Class)
+                UltraJoint.Name = UltraDef.Name
+            end
+            UltraJoint.Part0, UltraJoint.Part1 = UltraP0, UltraP1
+            UltraJoint.C0, UltraJoint.C1 = UltraDef.C0, UltraDef.C1
+            UltraJoint.Enabled = true
+            if UltraJoint:IsA("Motor6D") then UltraJoint.Transform = CFrame.new() end
+            UltraJoint.Parent = UltraParent
+            UltraResolved[#UltraResolved + 1] = { UltraP0, UltraP1, UltraDef.C0, UltraDef.C1 }
+        end
+    end
+
+    local UltraCloneRootPart = UltraClone.PrimaryPart or UltraClone:FindFirstChild("HumanoidRootPart")
+    if UltraCloneRootPart and #UltraResolved > 0 then
+        local UltraPlaced = { [UltraCloneRootPart] = true }
+        local UltraProgress = true
+        while UltraProgress do
+            UltraProgress = false
+            for _, UltraR in ipairs(UltraResolved) do
+                if UltraPlaced[UltraR[1]] and not UltraPlaced[UltraR[2]] then
+                    UltraR[2].CFrame = UltraR[1].CFrame * UltraR[3] * UltraR[4]:Inverse()
+                    UltraPlaced[UltraR[2]] = true
+                    UltraProgress = true
+                elseif UltraPlaced[UltraR[2]] and not UltraPlaced[UltraR[1]] then
+                    -- joints "al reves" (los AccessoryWeld llevan el accesorio en Part0)
+                    UltraR[1].CFrame = UltraR[2].CFrame * UltraR[4] * UltraR[3]:Inverse()
+                    UltraPlaced[UltraR[1]] = true
+                    UltraProgress = true
+                end
+            end
         end
     end
 end
