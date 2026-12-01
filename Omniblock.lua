@@ -15,6 +15,45 @@ local HttpService      = cloneref(game:GetService("HttpService"))
 
 -- (camara resuelta dinamicamente con workspace.CurrentCamera en cada uso)
 
+-- ═══════════════════════════════════════════════════════════════════════════
+--  4D MODE (API): el clon, la elevacion al cielo, la camara, el aterrizaje y la union con PosHotFixer
+--  viven en "4D Mode.lua" (getgenv().AFO_4DMODE_API). Este script solo aplica efectos al clon.
+--  Se descarga una vez, al ejecutar. Respaldo: se lee "4D Mode.lua" local (readfile).
+-- ═══════════════════════════════════════════════════════════════════════════
+local OMNI_4D_URL = "https://raw.githubusercontent.com/AllForOneScripts/Quirks/main/4D%20Mode.lua"
+local FourD = nil
+local function omniFourD()
+    if FourD and FourD.Enter then return FourD end
+    local genv = (type(getgenv) == "function" and getgenv()) or _G
+    local api = rawget(genv, "AFO_4DMODE_API")
+    if type(api) ~= "table" or type(api.Enter) ~= "function" then
+        local loader = (type(loadstring) == "function" and loadstring) or load
+        local function tryRun(body, chunk)
+            if type(body) ~= "string" or body == "" then return end
+            local fn = loader(body, chunk)
+            if fn then pcall(fn) end
+        end
+        local okGet, body = pcall(function() return game:HttpGet(OMNI_4D_URL, true) end)
+        if okGet then tryRun(body, "=4D Mode") end
+        api = rawget(genv, "AFO_4DMODE_API")
+        if (type(api) ~= "table" or type(api.Enter) ~= "function") and type(readfile) == "function" then
+            for _, path in ipairs({ "AllForOne/4D Mode.lua", "4D Mode.lua" }) do
+                local okR, localBody = pcall(readfile, path)
+                if okR then tryRun(localBody, "=4D Mode (local)") end
+                api = rawget(genv, "AFO_4DMODE_API")
+                if type(api) == "table" and type(api.Enter) == "function" then break end
+            end
+        end
+    end
+    if type(api) == "table" and type(api.Enter) == "function" then
+        FourD = api
+    else
+        warn("[Omniblock] no se pudo cargar 4D Mode: el modo 4D no estara disponible")
+    end
+    return FourD
+end
+omniFourD()
+
 local OCFG = {
     SAFE_DIST = 20, WALL_BUFFER = 12, -- SAFE_DIST antes 15
     DASH_FORCE_BASE = 100, MAX_VELOCITY = 150, ROTATION_SMOOTH = 0.85, -- antes 85 / 130 (y antes 125 / 200)
@@ -50,11 +89,6 @@ local OCFG = {
     DECOY_HEAD_Y     = 3,
     CLONE_GROUND_EPSILON = 0.03,
 
-    -- Al volver del 4D con stun: se clava el cuerpo en su sitio y la camara en un punto fijo
-    POST_STUN_MIN  = 0.5,  -- (s) minimo que se sostiene (el juego tarda en reaplicar el stun)
-    POST_STUN_CALM = 0.3,  -- (s) sin stun para soltar
-    POST_STUN_MAX  = 6,    -- (s) tope de seguridad
-    POST_STUN_RELEASE_DIST = 25, -- (studs) si el juego te mueve mas lejos que esto, se suelta el sostén
     
     SND_ACTIVATE     = "rbxassetid://121724991975758",
     SND_DEACTIVATE   = "rbxassetid://128617187053393",
@@ -142,31 +176,21 @@ local enabled = false
 local _lplr, _keys
 
 local omniModeX = false; local omniModeY = false; local omniRmbHeld = false
-local omniInSky = false;  local omniESP = {};      local omniSkyBV = nil; local omniSkyBP2 = nil
-local omniSkyWorldY = 0;  local omniGroundPos = Vector3.new()
-local omniFootOffset = 3
-local omniCloneFootOffset = 3
+local omniInSky = false;  local omniESP = {}   -- omniInSky = Omniblock es dueño de la sesion de 4D Mode
 local omniOrbiting = false; local omniOrbitAngle = 0
 local omniOrbitTimer = 0;   local omniLastHealth = 100
-local omniLastCamCF = nil;  local omniCamSubjectPart = nil
+local omniSkyThreat = false; local omniColorState = nil
 local omniHeartbeat = nil;  local omniInputBegin = nil
 local omniInputEnd = nil;   local omniCharConn = nil
-local omniCloneModel = nil; local omniCloneHighlight = nil
-local omniCloneOrigColors = {}; local omniCloneJumpOffset = 0; local omniCloneJumpVel = 0
-local omniCloneTracks = {}
-local omniCloneMotorPairs, omniLastPairRebuild = nil, 0
-local omniCloneGravity = OCFG.DECOY_JUMP_GRAVITY
+local omniCloneHighlight = nil
+local omniCloneOrigColors = {}
 local omniCloneNormalGravity = OCFG.CLONE_NORMAL_GRAVITY
-local omniCloneWasAirborne = false
 local omni4DPinned = false; local omniPinGui = nil
 local omniLockModuleRef = nil
 local _pendingPushKey = nil -- tecla de empuje elegida desde el menu (sobrevive a Start/Stop)
 local omniPushEnabled = true -- empuje del estado base (se alterna con R durante F o durante 4D)
 local omniPublicState = { threats = {}, primary = nil, distances = {}, is4D = false, is4DPinned = false, mode4D = "off", cornered = false }
 local omniLastPublicUpdate = 0
-local omniMotorCache, omniMotorCacheChar, omniMotorStamp = {}, nil, 0
-local omniStunAtActivate = false
-local omniHold = nil -- sostén posterior al 4D con stun: { part, pos, t, calm, conn, ... }
 local omniReleasePending = false -- soltaste la tecla de 4D mientras Ultra Instinct bloqueaba: se suelta al terminar
 
 local erraticTimer = 0
@@ -275,266 +299,12 @@ end
 
 
 -- ═══════════════════════════════════════════════════════════════════════════
---  STUN / DERRIBO: poder activar y levantarte aunque te hayan dado stun.
---  IsStunned: detecta stun/derribo (PlatformStand, Sit, estado Ragdoll/FallingDown/Physics,
---  HRP anclado, WalkSpeed 0, o un valor/atributo del personaje con nombre de stun activo).
---  BreakStun: te quita ese estado para que la subida al cielo funcione como esta prevista.
---  UprightRotation: si estas tumbado, te levanta de pie (conserva solo el giro horizontal).
+--  STUN: la deteccion y el saneado viven en 4D Mode (API.Stun)
 -- ═══════════════════════════════════════════════════════════════════════════
 local omniStun = {}
-omniStun.Words = { "stun", "ragdoll", "knock", "paraly", "freez", "dazed", "faint" }
-
-function omniStun.NameIsStun(name)
-    name = string.lower(tostring(name))
-    for _, w in ipairs(omniStun.Words) do
-        if string.find(name, w, 1, true) then return true end
-    end
-    return false
-end
-
-function omniStun.ValueIsOn(v)
-    if v == true then return true end
-    return type(v) == "number" and v > 0
-end
-
 function omniStun.IsStunned(char, hum, hrp)
-    if not char or not hum or hum.Health <= 0 then return false end
-    if hum.PlatformStand or hum.Sit then return true end
-    local okS, st = pcall(function() return hum:GetState() end)
-    if okS and (st == Enum.HumanoidStateType.FallingDown or st == Enum.HumanoidStateType.Ragdoll
-        or st == Enum.HumanoidStateType.Physics or st == Enum.HumanoidStateType.PlatformStanding) then
-        return true
-    end
-    if hrp and hrp.Anchored then return true end
-    if hum.WalkSpeed <= 0.5 then return true end
-    for _, holder in ipairs({ char, hum }) do
-        for _, child in ipairs(holder:GetChildren()) do
-            if omniStun.NameIsStun(child.Name)
-                and (child:IsA("BoolValue") or child:IsA("IntValue") or child:IsA("NumberValue"))
-                and omniStun.ValueIsOn(child.Value) then
-                return true
-            end
-        end
-        for name, value in pairs(holder:GetAttributes()) do
-            if omniStun.NameIsStun(name) and omniStun.ValueIsOn(value) then return true end
-        end
-    end
-    return false
-end
-
--- Stun FISICO real (ragdoll / tumbado / anclado). A diferencia de IsStunned NO mira WalkSpeed ni
--- atributos con nombre "stun": esos dan falsos positivos al atacar y no deben activar el sostén.
-function omniStun.IsHardStunned(char, hum, hrp)
-    if not char or not hum or hum.Health <= 0 then return false end
-    if hum.PlatformStand or hum.Sit then return true end
-    local okS, st = pcall(function() return hum:GetState() end)
-    if okS and (st == Enum.HumanoidStateType.FallingDown or st == Enum.HumanoidStateType.Ragdoll
-        or st == Enum.HumanoidStateType.Physics or st == Enum.HumanoidStateType.PlatformStanding) then
-        return true
-    end
-    return hrp ~= nil and hrp.Anchored
-end
-
-function omniStun.BreakStun(char, hum, hrp)
-    if not hum or not hrp then return end
-    pcall(function()
-        hum.PlatformStand = false
-        hum.Sit = false
-        if hrp.Anchored then hrp.Anchored = false end
-        hum:ChangeState(Enum.HumanoidStateType.GettingUp)
-    end)
-end
-
-function omniStun.UprightRotation(hrp)
-    local cf = hrp.CFrame
-    if cf.UpVector.Y >= 0.7 then return cf - cf.Position end -- ya estas de pie: se conserva tal cual
-    local flat = Vector3.new(cf.LookVector.X, 0, cf.LookVector.Z)
-    if flat.Magnitude < 0.2 then -- tumbado mirando arriba/abajo: se usa hacia donde mira la camara
-        local cam = workspace.CurrentCamera
-        flat = cam and Vector3.new(cam.CFrame.LookVector.X, 0, cam.CFrame.LookVector.Z) or Vector3.new(0, 0, -1)
-    end
-    if flat.Magnitude < 0.05 then flat = Vector3.new(0, 0, -1) end
-    return CFrame.lookAt(Vector3.zero, flat.Unit)
-end
-
--- ═══════════════════════════════════════════════════════════════════════════
---  CACHE DE MOTORES (C0/C1 limpios) + SANEADO DEL CLON
---  Con stun el cuerpo real esta "ragdolleado": Motor6D apagados, BallSocketConstraints, etc.
---  Si se clona asi, las piezas salen sueltas por todos lados. Mientras NO hay stun se guarda
---  la pose de los motores; al crear el clon se quitan las constraints y se restauran.
--- ═══════════════════════════════════════════════════════════════════════════
-local function omniMotorKey(char, motor)
-    local names, node = {}, motor
-    while node and node ~= char do
-        table.insert(names, 1, node.Name)
-        node = node.Parent
-    end
-    return table.concat(names, "/")
-end
-
-local function omniFindByKey(root, key)
-    local node = root
-    if key == "" then return node end
-    for _, name in ipairs(string.split(key, "/")) do
-        node = node and node:FindFirstChild(name)
-        if not node then return nil end
-    end
-    return node
-end
-
--- Guarda la definicion COMPLETA de cada joint (clase, partes, C0, C1) mientras no hay stun. Se FUSIONA
--- (no se reemplaza): si el ragdoll destruye o desactiva un joint, su definicion limpia sigue guardada.
-local function omniCaptureMotors(char, hum, hrp)
-    if not char or omniStun.IsHardStunned(char, hum, hrp) then return end
-    if omniMotorCacheChar ~= char then omniMotorCache, omniMotorCacheChar = {}, char end
-    for _, j in ipairs(char:GetDescendants()) do
-        if (j:IsA("Motor6D") or j:IsA("Weld")) and j.Enabled
-            and j.Part0 and j.Part1 and j.Part0:IsDescendantOf(char) and j.Part1:IsDescendantOf(char) then
-            omniMotorCache[omniMotorKey(char, j)] = {
-                Class = j.ClassName, Name = j.Name,
-                ParentKey = j.Parent and omniMotorKey(char, j.Parent) or "",
-                P0 = omniMotorKey(char, j.Part0), P1 = omniMotorKey(char, j.Part1),
-                C0 = j.C0, C1 = j.C1,
-            }
-        end
-    end
-end
-
--- Deja el clon limpio aunque el cuerpo este en pleno ragdoll: quita constraints, y RECONSTRUYE los joints
--- (los recrea si el ragdoll los destruyo, los reactiva y repone partes/C0/C1) y coloca cada pieza en su
--- sitio con cinematica directa desde la raiz, sin esperar a que la fisica los junte.
-local function omniSanitizeClone(char, clone)
-    local cache = (omniMotorCacheChar == char) and omniMotorCache or {}
-    for _, v in ipairs(clone:GetDescendants()) do
-        if v:IsA("Constraint") then
-            v:Destroy() -- sockets/bisagras del ragdoll
-        elseif v:IsA("Humanoid") then
-            v.PlatformStand = false; v.Sit = false
-        elseif v:IsA("Motor6D") then
-            v.Enabled = true; v.Transform = CFrame.new()
-        elseif v:IsA("Weld") then
-            v.Enabled = true
-        end
-    end
-
-    local resolved = {}
-    for _, def in pairs(cache) do
-        local parent = omniFindByKey(clone, def.ParentKey)
-        local p0, p1 = omniFindByKey(clone, def.P0), omniFindByKey(clone, def.P1)
-        if parent and p0 and p1 and p0:IsA("BasePart") and p1:IsA("BasePart") then
-            local joint
-            for _, c in ipairs(parent:GetChildren()) do
-                if c.Name == def.Name and c.ClassName == def.Class then joint = c; break end
-            end
-            if not joint then
-                joint = Instance.new(def.Class)
-                joint.Name = def.Name
-            end
-            joint.Part0, joint.Part1 = p0, p1
-            joint.C0, joint.C1 = def.C0, def.C1
-            joint.Enabled = true
-            if joint:IsA("Motor6D") then joint.Transform = CFrame.new() end
-            joint.Parent = parent
-            resolved[#resolved + 1] = { p0, p1, def.C0, def.C1 }
-        end
-    end
-
-    local root = clone.PrimaryPart or clone:FindFirstChild("HumanoidRootPart")
-    if root and #resolved > 0 then
-        local placed = { [root] = true }
-        local progress = true
-        while progress do
-            progress = false
-            for _, r in ipairs(resolved) do
-                if placed[r[1]] and not placed[r[2]] then
-                    r[2].CFrame = r[1].CFrame * r[3] * r[4]:Inverse()
-                    placed[r[2]] = true
-                    progress = true
-                elseif placed[r[2]] and not placed[r[1]] then
-                    -- joints "al reves" (los AccessoryWeld llevan el accesorio en Part0)
-                    r[1].CFrame = r[2].CFrame * r[4] * r[3]:Inverse()
-                    placed[r[1]] = true
-                    progress = true
-                end
-            end
-        end
-    end
-end
-
--- ═══════════════════════════════════════════════════════════════════════════
---  SOSTEN POST-4D CON STUN
---  Al volver con el stun del servidor aun activo, el juego reaplica el ragdoll: el cuerpo sale
---  disparado (no vuelves donde estabas) y la camara (subject = Humanoid) sigue una cabeza
---  que vuela. Mientras dure el stun: posicion clavada, velocidades a 0 y camara en un punto fijo.
--- ═══════════════════════════════════════════════════════════════════════════
-local function omniStopHold()
-    local h = omniHold
-    if not h then return end
-    omniHold = nil
-    if h.conn then disconnectTracked(h.conn) end
-end
-
--- La camara NO se toca (sigue en tu Humanoid: ves tu cuerpo con stun con normalidad). Solo mientras el
--- stun FISICO siga activo se mantiene la raiz en su sitio y erguida: una raiz que da vueltas por el
--- ragdoll es lo que hacia enloquecer a la camara y lo que te lanzaba lejos al volver.
-local function omniStartHold(char, hum, hrp, landCF)
-    omniStopHold()
-    local h = { cf = landCF, t = 0, calm = 0, char = char, hum = hum, hrp = hrp }
-    omniHold = h
-    h.conn = trackConnection(RunService.Heartbeat:Connect(function(dt)
-        if omniHold ~= h then return end
-        local c = _lplr and _lplr.Character
-        if c ~= h.char or not h.hum.Parent or h.hum.Health <= 0 or not h.hrp.Parent or omniInSky then
-            omniStopHold(); return
-        end
-        h.t = h.t + dt
-        local hard = omniStun.IsHardStunned(c, h.hum, h.hrp)
-        if hard then h.calm = 0 else h.calm = h.calm + dt end
-        if (h.calm >= OCFG.POST_STUN_CALM and h.t >= OCFG.POST_STUN_MIN) or h.t >= OCFG.POST_STUN_MAX then
-            omniStopHold(); return
-        end
-        if not hard then return end -- sin stun fisico no se toca nada
-        -- si el juego te movio lejos (teletransporte/dash) se suelta: no se pelea contra eso
-        if (h.hrp.Position - h.cf.Position).Magnitude > OCFG.POST_STUN_RELEASE_DIST then
-            omniStopHold(); return
-        end
-        h.hrp.CFrame = h.cf
-        h.hrp.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
-        h.hrp.AssemblyAngularVelocity = Vector3.new(0, 0, 0)
-    end))
-end
-
-local function omniHRPFootOffset(char)
-    local hum = char and char:FindFirstChildOfClass("Humanoid")
-    local hrp = omniGetHRP(char)
-    if hum and hrp then return hum.HipHeight + hrp.Size.Y / 2 end
-    return 3
-end
-
-local function omniGetCloneFootOffset(clone, primaryPart)
-    if not clone or not primaryPart then return 3 end
-
-    local lowestY = math.huge
-    local footParts = {
-        LeftFoot = true, RightFoot = true,
-        LeftLowerLeg = true, RightLowerLeg = true,
-        ["Left Leg"] = true, ["Right Leg"] = true,
-    }
-    for _, part in ipairs(clone:GetDescendants()) do
-        if part:IsA("BasePart") and footParts[part.Name] then
-            local half = part.Size * 0.5
-            for _, sx in ipairs({-1, 1}) do
-                for _, sy in ipairs({-1, 1}) do
-                    for _, sz in ipairs({-1, 1}) do
-                        local corner = part.CFrame:PointToWorldSpace(Vector3.new(half.X * sx, half.Y * sy, half.Z * sz))
-                        lowestY = math.min(lowestY, primaryPart.CFrame:PointToObjectSpace(corner).Y)
-                    end
-                end
-            end
-        end
-    end
-
-    return lowestY == math.huge and 3 or -lowestY
+    local api = omniFourD()
+    return api ~= nil and api.Stun.IsStunned(char, hum, hrp) or false
 end
 
 local function omniReadGravityProfile()
@@ -549,100 +319,6 @@ local function omniReadGravityProfile()
         end
     end
     return math.max(current, 0), math.max(normal, 0)
-end
-
-local function omniSyncCloneAnimations()
-    local char = _lplr and _lplr.Character
-    local clone = omniCloneModel
-    local sourceHum = char and char:FindFirstChildOfClass("Humanoid")
-    local cloneHum = clone and clone:FindFirstChildOfClass("Humanoid")
-    if not sourceHum or not cloneHum then return end
-
-    local sourceAnimator = sourceHum:FindFirstChildOfClass("Animator")
-    local cloneAnimator = cloneHum:FindFirstChildOfClass("Animator")
-    if not sourceAnimator then return end
-    if not cloneAnimator then
-        cloneAnimator = Instance.new("Animator")
-        cloneAnimator.Parent = cloneHum
-    end
-
-    local seen = {}
-    for _, sourceTrack in ipairs(sourceAnimator:GetPlayingAnimationTracks()) do
-        local animation = sourceTrack.Animation
-        local id = animation and tostring(animation.AnimationId) or ""
-        
-        if id ~= "" and not string.find(id, "215384594") then
-            seen[id] = true
-            local cloneTrack = omniCloneTracks[id]
-            if not cloneTrack then
-                local ok, track = pcall(function()
-                    return cloneAnimator:LoadAnimation(animation)
-                end)
-                if ok and track then
-                    cloneTrack = track
-                    omniCloneTracks[id] = cloneTrack
-                    cloneTrack.Priority = sourceTrack.Priority
-                    cloneTrack:Play(0)
-                end
-            end
-            if cloneTrack then
-                -- Bucles (modo Ghost de Dodge Anims): el señuelo tambien repite, y si su copia
-                -- se detuvo mientras la original sigue sonando, se vuelve a lanzar
-                if cloneTrack.Looped ~= sourceTrack.Looped then cloneTrack.Looped = sourceTrack.Looped end
-                if not cloneTrack.IsPlaying then cloneTrack:Play(0) end
-                cloneTrack.Priority = sourceTrack.Priority
-                cloneTrack:AdjustSpeed(sourceTrack.Speed)
-                cloneTrack:AdjustWeight(sourceTrack.WeightCurrent, 0)
-                if math.abs(cloneTrack.TimePosition - sourceTrack.TimePosition) > 0.08 then
-                    cloneTrack.TimePosition = sourceTrack.TimePosition
-                end
-            end
-        end
-    end
-
-    for id, track in pairs(omniCloneTracks) do
-        if not seen[id] then
-            track:Stop(0.12)
-            omniCloneTracks[id] = nil
-        end
-    end
-end
-
-local function omniBuildMotorPairs(char, clone)
-    local list = {}
-    for _, sourceMotor in ipairs(char:GetDescendants()) do
-        if sourceMotor:IsA("Motor6D") then
-            local target = clone
-            for _, name in ipairs(string.split(omniMotorKey(char, sourceMotor), "/")) do
-                target = target and target:FindFirstChild(name)
-            end
-            if target and target:IsA("Motor6D") then
-                list[#list + 1] = { sourceMotor, target }
-            end
-        end
-    end
-    return list
-end
-
--- Los pares origen/clon se cachean y se reconstruyen como mucho cada 1 s (antes se recorria
--- todo el personaje y se rehacia la ruta de cada motor en CADA frame)
-local function omniSyncClonePose()
-    local char = _lplr and _lplr.Character
-    local clone = omniCloneModel
-    if not char or not clone then return end
-
-    local now = os.clock()
-    if not omniCloneMotorPairs or now - omniLastPairRebuild > 1 then
-        omniCloneMotorPairs = omniBuildMotorPairs(char, clone)
-        omniLastPairRebuild = now
-    end
-    for _, pair in ipairs(omniCloneMotorPairs) do
-        local source, target = pair[1], pair[2]
-        if source.Parent and target.Parent then
-            if not target.Enabled then target.Enabled = true end
-            target.Transform = source.Enabled and source.Transform or CFrame.new()
-        end
-    end
 end
 
 local function omniPlaySound(id)
@@ -667,10 +343,6 @@ end
 --  encima de otro jugador ni de un fantasma de esquive.
 -- ═══════════════════════════════════════════════════════════════════════════
 local OMNI_DODGE_GHOSTS_NAME = "AFO_DodgeGhosts"
-local omniGroundParams = RaycastParams.new()
-omniGroundParams.FilterType = Enum.RaycastFilterType.Exclude
-local omniGroundStamp, omniGroundChar, omniGroundClone = 0, nil, nil
-
 local function omniIgnoreList(char)
     local list = {}
     for _, p in ipairs(Players:GetPlayers()) do
@@ -678,20 +350,11 @@ local function omniIgnoreList(char)
         if c then list[#list + 1] = c end
     end
     if char then list[#list + 1] = char end
-    if omniCloneModel then list[#list + 1] = omniCloneModel end
+    local cloneModel = FourD and FourD.GetClone()
+    if cloneModel then list[#list + 1] = cloneModel end
     local ghosts = workspace:FindFirstChild(OMNI_DODGE_GHOSTS_NAME)
     if ghosts then list[#list + 1] = ghosts end
     return list
-end
-
--- RaycastParams reutilizado (se refresca como mucho cada 0.1 s o si cambia el personaje/clon)
-local function omniGetGroundParams(char)
-    local now = os.clock()
-    if char ~= omniGroundChar or omniCloneModel ~= omniGroundClone or now - omniGroundStamp > 0.1 then
-        omniGroundChar, omniGroundClone, omniGroundStamp = char, omniCloneModel, now
-        omniGroundParams.FilterDescendantsInstances = omniIgnoreList(char)
-    end
-    return omniGroundParams
 end
 
 local function predSimulate(p0, v0, excludeList)
@@ -724,83 +387,6 @@ local function predSimulate(p0, v0, excludeList)
     end
 
     return positions, landed
-end
-
--- ═══════════════════════════════════════════════════════════════════════════
---  SEGUIMIENTO DE TERRENO DEL CLON 
--- ═══════════════════════════════════════════════════════════════════════════
-local function omniGetGroundHeight(pos, char)
-    local rp = omniGetGroundParams(char)
-
-    local nearOrigin = Vector3.new(pos.X, pos.Y + 5, pos.Z)
-    local nearHit = workspace:Raycast(nearOrigin, Vector3.new(0, -70, 0), rp)
-    if nearHit and nearHit.Normal.Y >= OCFG.GROUND_NORMAL_MIN then
-        return nearHit.Position.Y + omniFootOffset
-    end
-
-    if nearHit and nearHit.Instance:IsA("BasePart") then
-        local part = nearHit.Instance
-        local topY = part.Position.Y + part.Size.Y * 0.5 + 0.1
-        local topOrigin = Vector3.new(pos.X, topY, pos.Z)
-        local topHit = workspace:Raycast(topOrigin, Vector3.new(0, -math.max(part.Size.Y + 1, 3), 0), rp)
-        if topHit and topHit.Instance == part and topHit.Normal.Y >= OCFG.GROUND_NORMAL_MIN then
-            local recoveredY = topHit.Position.Y + omniFootOffset
-            if recoveredY - pos.Y <= OCFG.MAX_AUTO_RECOVERY_RISE then
-                return recoveredY
-            end
-        end
-    end
-
-    local origin = Vector3.new(pos.X, pos.Y + OCFG.GROUND_SCAN_UP, pos.Z)
-    local direction = Vector3.new(0, -OCFG.GROUND_SCAN_DOWN, 0)
-    for _ = 1, 8 do
-        local hit = workspace:Raycast(origin, direction, rp)
-        if not hit then break end
-        if hit.Normal.Y >= OCFG.GROUND_NORMAL_MIN then
-            local recoveredY = hit.Position.Y + omniFootOffset
-            if recoveredY - pos.Y <= OCFG.MAX_AUTO_RECOVERY_RISE then
-                return recoveredY
-            end
-            break
-        end
-        local used = (hit.Position - origin).Magnitude + 0.05
-        if used >= direction.Magnitude then break end
-        origin = hit.Position + direction.Unit * 0.05
-        direction = Vector3.new(0, -(direction.Magnitude - used), 0)
-    end
-    return nil
-end
-
-local function omniFollowGround(prevPos, desiredXZ, dt, char)
-    local newPos = Vector3.new(desiredXZ.X, prevPos.Y, desiredXZ.Z)
-    local groundY = omniGetGroundHeight(newPos, char)
-    if groundY then
-        newPos = Vector3.new(newPos.X, groundY, newPos.Z)
-    else
-        newPos = Vector3.new(newPos.X, prevPos.Y, newPos.Z)
-    end
-    return newPos
-end
-
--- ═══════════════════════════════════════════════════════════════════════════
---  ANTI-BOUNCE LANDING
--- ═══════════════════════════════════════════════════════════════════════════
-local function omniAntiBounceLand(hrp, hum)
-    if not hrp or not hum then return end
-    pcall(function()
-        hrp.AssemblyLinearVelocity  = Vector3.new(0,0,0)
-        hrp.AssemblyAngularVelocity = Vector3.new(0,0,0)
-    end)
-    local bv = Instance.new("BodyVelocity")
-    bv.Velocity = Vector3.new(0,0,0); bv.MaxForce = Vector3.new(9e9,9e9,9e9)
-    bv.Parent = hrp; hum.PlatformStand = true
-    task.defer(function()
-        pcall(function() bv:Destroy() end)
-        if hum and hum.Parent then
-            hum.PlatformStand = false
-            hum:ChangeState(Enum.HumanoidStateType.Landed)
-        end
-    end)
 end
 
 -- ═══════════════════════════════════════════════════════════════════════════
@@ -998,22 +584,29 @@ local function omniUpdateExposedData()
 end
 
 -- ═══════════════════════════════════════════════════════════════════════════
---  CLON / DECOY
+--  EFECTOS SOBRE EL CLON
+--  El clon, la elevacion, la camara y el aterrizaje los hace 4D Mode. Aqui solo van los efectos:
+--  resaltado, color rojo neon al ser amenazado, candado del modo fijo y la conducta del cuerpo
+--  en el cielo (movimiento errático / orbita), enganchados por hooks.
 -- ═══════════════════════════════════════════════════════════════════════════
+local function omniClone()
+    return FourD and FourD.GetClone() or nil
+end
+
+-- limpia solo los efectos (el clon lo destruye 4D Mode)
 local function omniDestroyDecoy()
     if omniPinGui then omniPinGui:Destroy(); omniPinGui = nil end
     if omniCloneHighlight then omniCloneHighlight.Parent = nil; omniCloneHighlight = nil end
-    if omniCloneModel then omniCloneModel:Destroy(); omniCloneModel = nil end
-    omniCloneOrigColors = {}; omniCloneTracks = {}; omniCloneMotorPairs = nil
-    omniCloneJumpOffset = 0; omniCloneJumpVel = 0; omniCloneFootOffset = 3
-    omniCloneGravity = OCFG.DECOY_JUMP_GRAVITY
-    omniCloneNormalGravity = OCFG.CLONE_NORMAL_GRAVITY
-    omniCloneWasAirborne = false
+    omniCloneOrigColors = {}
+    omniColorState = nil
 end
 
 local function omniApplyCloneColor(isOrbiting)
-    if not omniCloneModel then return end
-    for _, v in pairs(omniCloneModel:GetDescendants()) do
+    local clone = omniClone()
+    if not clone then return end
+    if omniColorState == isOrbiting then return end -- sin cambios: no se recorre el clon cada frame
+    omniColorState = isOrbiting
+    for _, v in pairs(clone:GetDescendants()) do
         if v:IsA("BasePart") then
             if isOrbiting then
                 v.Color = Color3.fromRGB(255,0,0); v.Material = Enum.Material.Neon
@@ -1036,72 +629,6 @@ local function omniApplyCloneColor(isOrbiting)
     end
 end
 
-local function omniCreateDecoy(pos)
-    omniDestroyDecoy()
-    local char = _lplr.Character
-    if not char then return end
-    pcall(function() char.Archivable = true end)
-    local ok, clone = pcall(function() return char:Clone() end)
-    pcall(function() char.Archivable = false end)
-    if not ok or not clone then return end
-    
-    omniCloneGravity, omniCloneNormalGravity = omniReadGravityProfile()
-    for _, v in pairs(clone:GetDescendants()) do
-        if v:IsA("Script") or v:IsA("LocalScript") or v:IsA("ModuleScript") then v:Destroy() end
-    end
-    omniSanitizeClone(char, clone) -- quita el ragdoll/stun copiado y restaura los motores
-    for _, v in pairs(clone:GetDescendants()) do
-        if v:IsA("BasePart") then
-            omniCloneOrigColors[v] = {Color = v.Color, Material = v.Material}
-            v.Anchored = false
-            v.CanCollide = false; v.CanTouch = false; v.CanQuery = false
-            v.Massless = true
-        end
-    end
-
-    local hrp = omniGetHRP(char)
-    local cloneHRP = clone:FindFirstChild("HumanoidRootPart") or clone:FindFirstChild("Torso")
-    if cloneHRP then
-        clone.PrimaryPart = cloneHRP
-        cloneHRP.Anchored = true
-    end
-    clone.Parent = workspace
-    omniCloneModel = clone
-
-    if cloneHRP then
-        omniCloneFootOffset = omniGetCloneFootOffset(clone, cloneHRP)
-        local _, ry = cloneHRP.CFrame:ToEulerAnglesYXZ()
-        local groundSurfaceY = pos.Y - omniFootOffset
-        clone:PivotTo(CFrame.new(
-            pos.X,
-            groundSurfaceY + omniCloneFootOffset + OCFG.CLONE_GROUND_EPSILON,
-            pos.Z
-        ) * CFrame.Angles(0, ry, 0))
-    end
-
-    omniCloneGravity = omniCloneNormalGravity
-
-    local hl = Instance.new("Highlight", clone)
-    hl.FillColor = Color3.fromRGB(200,220,255); hl.OutlineColor = Color3.fromRGB(180,200,255)
-    hl.FillTransparency = 0.55; hl.OutlineTransparency = 0.2
-    omniCloneHighlight = hl
-    omniApplyCloneColor(false)
-end
-
-local function omniCreateCamSubject()
-    if omniCamSubjectPart then omniCamSubjectPart:Destroy() end
-    local part = Instance.new("Part")
-    part.Name = "4DCamSubject"; part.Anchored = true; part.CanCollide = false; part.CanTouch = false
-    part.Transparency = 1; part.Size = Vector3.new(2,5,1)
-    part.CFrame = CFrame.new(omniGroundPos + Vector3.new(0, OCFG.DECOY_HEAD_Y, 0))
-    part.Parent = workspace
-    return part
-end
-
-local function omniDestroyCamSubject()
-    if omniCamSubjectPart then omniCamSubjectPart:Destroy(); omniCamSubjectPart = nil end
-end
-
 local function omniSetPinned(value)
     if omni4DPinned == value then return end
     omni4DPinned = value
@@ -1114,11 +641,12 @@ local function omniSetPinned(value)
         end
         return
     end
-    local adornee = omniCloneModel and (omniCloneModel:FindFirstChild("Head") or omniCloneModel.PrimaryPart)
+    local cloneModel = omniClone()
+    local adornee = cloneModel and (cloneModel:FindFirstChild("Head") or cloneModel.PrimaryPart)
     if not adornee then return end
     local gui = Instance.new("BillboardGui")
     gui.Name = "Omni4DPinnedLock"; gui.Adornee = adornee; gui.Size = UDim2.fromOffset(42, 42)
-    gui.StudsOffset = Vector3.new(0, 3.2, 0); gui.AlwaysOnTop = true; gui.Parent = omniCloneModel
+    gui.StudsOffset = Vector3.new(0, 3.2, 0); gui.AlwaysOnTop = true; gui.Parent = cloneModel
     local image = Instance.new("ImageLabel", gui)
     image.BackgroundTransparency = 1; image.Size = UDim2.fromScale(1, 1)
     image.Image = "rbxassetid://15117261700"; image.ImageColor3 = Color3.new(1, 1, 1)
@@ -1127,70 +655,74 @@ local function omniSetPinned(value)
     omniPinGui = gui
 end
 
+-- Hooks que 4D Mode llama sobre la sesion
+local omniHooks = {
+    -- clon listo: se le aplican los efectos
+    OnEnter = function(s)
+        local clone = s.Clone
+        if not clone then return end
+        omniCloneOrigColors = {}
+        omniColorState = nil
+        for _, v in pairs(clone:GetDescendants()) do
+            if v:IsA("BasePart") then omniCloneOrigColors[v] = { Color = v.Color, Material = v.Material } end
+        end
+        local hl = Instance.new("Highlight", clone)
+        hl.FillColor = Color3.fromRGB(200,220,255); hl.OutlineColor = Color3.fromRGB(180,200,255)
+        hl.FillTransparency = 0.55; hl.OutlineTransparency = 0.2
+        omniCloneHighlight = hl
+        omniApplyCloneColor(false)
+    end,
+    -- con un enemigo cerca el clon se queda quieto (el cuerpo del cielo se mueve errático)
+    BeforeMove = function() return omniSkyThreat end,
+    -- donde se mantiene el cuerpo en el cielo: sobre el enemigo-errático, orbitando o sobre el clon
+    SkyTarget = function(s)
+        if omniSkyThreat then
+            return Vector3.new(s.Root.Position.X, 0, s.Root.Position.Z)
+        end
+        if omniOrbiting then
+            local g = s.Ground
+            return Vector3.new(
+                g.X + math.cos(omniOrbitAngle) * OCFG.ORBIT_RADIUS, 0,
+                g.Z + math.sin(omniOrbitAngle) * OCFG.ORBIT_RADIUS)
+        end
+        return nil
+    end,
+    -- sesion terminada (tu tecla, respawn, otro script): se limpian los efectos y los estados
+    OnExit = function(s, info)
+        if not (info and info.Partial) then omniInSky = false end
+        omniOrbiting = false; omniSkyThreat = false
+        omniDestroyDecoy()
+    end,
+}
+
 -- ═══════════════════════════════════════════════════════════════════════════
---  MODO 4D
+--  MODO 4D (efectos propios de Omniblock; el sistema es 4D Mode)
 -- ═══════════════════════════════════════════════════════════════════════════
 local function omniActivate4D()
     if omniInSky then return end
+    local api = omniFourD()
+    if not api then return end
+    local char = _lplr.Character
+    if not char then return end
 
-    local char = _lplr.Character; local hrp = omniGetHRP(char)
-    if not char or not hrp then return end
-
-    omniStopHold() -- si venias de un sostén anterior, lo cancela
-    do
-        local h0 = char:FindFirstChildOfClass("Humanoid")
-        omniStunAtActivate = omniStun.IsHardStunned(char, h0, hrp)
-    end
-    omniInSky = true; omniOrbiting = false; omniOrbitAngle = 0
-    omniOrbitTimer = 0; omniLastCamCF = nil
-    omniFootOffset  = omniHRPFootOffset(char)
-    local groundY = omniGetGroundHeight(hrp.Position, char)
-    omniGroundPos   = Vector3.new(hrp.Position.X, groundY or hrp.Position.Y, hrp.Position.Z)
-    omniSkyWorldY   = omniGroundPos.Y + OCFG.SKY_ALTITUDE
-
-    omniCreateDecoy(omniGroundPos)
-    -- Si ya hay una animacion en curso (esquive de Dodge Anims, Ghost...), el señuelo nace ya en el
-    -- instante exacto en que va, sin esperar al siguiente frame (antes salia un frame sin pose)
-    pcall(omniSyncCloneAnimations)
-    pcall(omniSyncClonePose)
-    omniCamSubjectPart = omniCreateCamSubject()
+    omniOrbiting = false; omniOrbitAngle = 0; omniOrbitTimer = 0; omniSkyThreat = false
     local hum = char:FindFirstChildOfClass("Humanoid")
     omniLastHealth = hum and hum.Health or 100
 
-    for _, v in pairs(char:GetDescendants()) do
-        if v:IsA("BasePart") or v:IsA("Decal") then v.LocalTransparencyModifier = 1 end
-    end
-
-    local _fm = rawget(getgenv(), "_AFO_FLY_MODULE")
-    if _fm and _fm.Bypass then _fm.Bypass(2.5, "omni4d_activate") end
-
-    -- Stun/derribo: se guarda la postura de pie ANTES de limpiar y se quita el estado de stun
-    local skyRot = omniStun.UprightRotation(hrp)
-    omniStun.BreakStun(char, hum, hrp)
-
-    if omniSkyBV  then omniSkyBV:Destroy();  omniSkyBV  = nil end
-    if omniSkyBP2 then omniSkyBP2:Destroy(); omniSkyBP2 = nil end
-
-    pcall(function()
-        hrp.AssemblyLinearVelocity  = Vector3.new(0, 0, 0)
-        hrp.AssemblyAngularVelocity = Vector3.new(0, 0, 0)
-    end)
-    local skyX, skyZ = hrp.Position.X, hrp.Position.Z
-    hrp.CFrame = CFrame.new(skyX, omniSkyWorldY, skyZ) * skyRot
-
-    omniSkyBP2 = Instance.new("BodyPosition", hrp)
-    omniSkyBP2.Name     = "4DSkyBP"
-    omniSkyBP2.Position  = Vector3.new(skyX, omniSkyWorldY, skyZ)
-    omniSkyBP2.MaxForce  = Vector3.new(OCFG.SKY_HOLD_FORCE, OCFG.SKY_HOLD_FORCE, OCFG.SKY_HOLD_FORCE)
-    omniSkyBP2.P         = 60000
-    omniSkyBP2.D         = 2500
-
-    omniSkyBV = Instance.new("BodyVelocity", hrp)
-    omniSkyBV.Name       = "4DSkyBV"
-    omniSkyBV.MaxForce   = Vector3.new(0, OCFG.SKY_HOLD_FORCE, 0)
-    omniSkyBV.Velocity   = Vector3.new(0, 0, 0)
-
-    workspace.CurrentCamera.CameraSubject = omniCamSubjectPart
+    local _, normalGravity = omniReadGravityProfile()
+    omniInSky = true
+    local session = api.Enter("Omniblock", {
+        BypassTag = "omni4d",
+        SkyAltitude = OCFG.SKY_ALTITUDE,
+        Movement = {
+            Enabled = true,
+            WalkSpeed = OCFG.DECOY_WALK_SPEED,
+            JumpVelocity = OCFG.DECOY_JUMP_VELOCITY,
+            Gravity = normalGravity,
+        },
+        Hooks = omniHooks,
+    })
+    if not session then omniInSky = false; return end
     omniPlaySound(OCFG.SND_ACTIVATE)
 end
 
@@ -1202,61 +734,8 @@ local function omniDeactivate4D()
     if wasPinned then task.wait(0.18) end
     omniInSky = false; omniOrbiting = false
 
-    if omniSkyBV  then omniSkyBV:Destroy();  omniSkyBV  = nil end
-    if omniSkyBP2 then omniSkyBP2:Destroy(); omniSkyBP2 = nil end
-
-    local char = _lplr.Character
-    local hum  = char and char:FindFirstChildOfClass("Humanoid")
-    local needHold = false
-
-    if char then
-        local hrp = omniGetHRP(char)
-        needHold = hum ~= nil and hrp ~= nil and omniStunAtActivate
-        if hrp then
-            hum:SetStateEnabled(Enum.HumanoidStateType.GettingUp, false)
-            local _fm = rawget(getgenv(), "_AFO_FLY_MODULE")
-            if _fm and _fm.Bypass then _fm.Bypass(0.5, "omni4d_deactivate") end
-
-            local cloneHRP = omniCloneModel and omniCloneModel.PrimaryPart
-            local landPos, landCF
-            if cloneHRP then
-                landPos = cloneHRP.Position
-                landCF  = CFrame.new(landPos) * CFrame.Angles(0, select(2, cloneHRP.CFrame:ToEulerAnglesYXZ()), 0)
-            else
-                landPos = omniGroundPos
-                landCF  = CFrame.new(landPos)
-                if omniLastCamCF then
-                    local look = omniLastCamCF.LookVector
-                    local flat = Vector3.new(look.X, 0, look.Z)
-                    if flat.Magnitude > 0.01 then
-                        landCF = CFrame.new(landPos) * CFrame.Angles(0, math.atan2(-flat.X, -flat.Z), 0)
-                    end
-                end
-            end
-
-            local snapY = omniGetGroundHeight(landPos, char)
-            if snapY then
-                landCF = CFrame.new(landPos.X, snapY, landPos.Z) * (landCF - landCF.Position)
-            end
-
-            hrp.CFrame = landCF
-            omniAntiBounceLand(hrp, hum)
-            if needHold then
-                omniStartHold(char, hum, hrp, landCF) -- raiz fija mientras dure el stun fisico
-            end
-            task.defer(function()
-                if hum and hum.Parent then
-                    hum:SetStateEnabled(Enum.HumanoidStateType.GettingUp, true)
-                end
-            end)
-        end
-        for _, v in pairs(char:GetDescendants()) do
-            if v:IsA("BasePart") or v:IsA("Decal") then v.LocalTransparencyModifier = 0 end
-        end
-    end
-    if hum then workspace.CurrentCamera.CameraSubject = hum end
-    omniStunAtActivate = false
-    omniDestroyDecoy(); omniDestroyCamSubject()
+    if FourD then FourD.Exit("Omniblock", { Land = true }) end
+    omniDestroyDecoy()
     omniPlaySound(OCFG.SND_DEACTIVATE)
 end
 
@@ -1849,7 +1328,6 @@ end
 local function omniStop()
     omniAuraStop()
     if omniInSky then omniDeactivate4D() end
-    omniStopHold()
     omniModeX = false; omniModeY = false; omniRmbHeld = false; omniReleasePending = false
     omniClearESP()
     if omniHeartbeat  then disconnectTracked(omniHeartbeat);  omniHeartbeat  = nil end
@@ -1883,22 +1361,10 @@ local function omniStart()
             end
         end
 
-        if char and not omniInSky and not omniHold and os.clock() - omniMotorStamp > 1 then
-            omniMotorStamp = os.clock()
-            omniCaptureMotors(char, hum, myHRP)
-        end
-
         if omniInSky then
             if not myHRP or not hum then return end
-            -- el stun del juego no debe tumbarte ni soltarte mientras mantienes el 4D
-            if hum.PlatformStand or hum.Sit or myHRP.Anchored then omniStun.BreakStun(char, hum, myHRP) end
+            -- (el anti-stun, la camara y la altura del cuerpo los mantiene 4D Mode)
 
-            -- [CORRECCIÓN DEL BUG DE CÁMARA]: Asegurar que la cámara se mantenga en el clon (omniCamSubjectPart)
-            if omniCamSubjectPart and workspace.CurrentCamera.CameraSubject ~= omniCamSubjectPart then
-                workspace.CurrentCamera.CameraSubject = omniCamSubjectPart
-            end
-
-            omniLastCamCF = workspace.CurrentCamera.CFrame
             local curHP = hum.Health
             if curHP < omniLastHealth - 0.5 then
                 omniOrbiting = true; omniOrbitTimer = OCFG.ORBIT_DURATION; omniOrbitAngle = 0
@@ -1920,6 +1386,9 @@ local function omniStart()
                 end
             end
 
+            local ground = FourD and FourD.GetGroundPosition() or myHRP.Position
+            omniSkyThreat = skyThreat ~= nil
+
             if skyThreat then
                 omniApplyCloneColor(true)
 
@@ -1934,106 +1403,19 @@ local function omniStart()
                 local vel = erraticDir * erraticSpeed
                 myHRP.AssemblyLinearVelocity = Vector3.new(vel.X, myHRP.AssemblyLinearVelocity.Y, vel.Z)
 
-                omniGroundPos = Vector3.new(myHRP.Position.X, omniGroundPos.Y, myHRP.Position.Z)
-
-                if omniSkyBP2 then
-                    omniSkyBP2.Position = Vector3.new(myHRP.Position.X, omniSkyWorldY, myHRP.Position.Z)
-                end
-
+                -- la posicion en el suelo sigue al cuerpo del cielo mientras haya un enemigo cerca
+                ground = Vector3.new(myHRP.Position.X, ground.Y, myHRP.Position.Z)
+                if FourD then FourD.SetGroundPosition(ground) end
             else
                 omniApplyCloneColor(omniOrbiting)
-
-                local prevGroundPos = omniGroundPos
-                local camLook  = workspace.CurrentCamera.CFrame.LookVector
-                local camRight = workspace.CurrentCamera.CFrame.RightVector
-                local fwd   = Vector3.new(camLook.X,  0, camLook.Z)
-                local right = Vector3.new(camRight.X, 0, camRight.Z)
-                if fwd.Magnitude   > 0 then fwd   = fwd.Unit   end
-                if right.Magnitude > 0 then right = right.Unit end
-
-                local move = Vector3.new()
-                if UserInputService:IsKeyDown(Enum.KeyCode.W) then move = move + fwd   end
-                if UserInputService:IsKeyDown(Enum.KeyCode.S) then move = move - fwd   end
-                if UserInputService:IsKeyDown(Enum.KeyCode.D) then move = move + right  end
-                if UserInputService:IsKeyDown(Enum.KeyCode.A) then move = move - right  end
-
-                local proposed = prevGroundPos
-                if move.Magnitude > 0 then
-                    proposed = prevGroundPos + move.Unit * OCFG.DECOY_WALK_SPEED * dt
-                end
-                
-                omniGroundPos = omniFollowGround(prevGroundPos,
-                    Vector3.new(proposed.X, prevGroundPos.Y, proposed.Z), dt, char)
-
-                if UserInputService:IsKeyDown(Enum.KeyCode.Space) and omniCloneJumpVel == 0 and omniCloneJumpOffset == 0 then
-                    omniCloneJumpVel = OCFG.DECOY_JUMP_VELOCITY
-                    omniCloneWasAirborne = true
-                end
-                if omniCloneJumpVel ~= 0 then
-                    local nextJumpOffset = omniCloneJumpOffset
-                        + omniCloneJumpVel * dt
-                        - 0.5 * omniCloneGravity * dt * dt
-                    omniCloneJumpVel = omniCloneJumpVel - omniCloneGravity * dt
-                    if nextJumpOffset <= 0 then
-                        omniCloneJumpOffset = 0
-                        omniCloneJumpVel = 0
-                        if omniCloneWasAirborne then
-                            omniCloneGravity = omniCloneNormalGravity
-                            omniCloneWasAirborne = false
-                        end
-                    else
-                        omniCloneJumpOffset = nextJumpOffset
-                    end
-                end
-
-                if omniCloneModel and omniCloneModel.PrimaryPart then
-                    omniSyncCloneAnimations()
-                    omniSyncClonePose()
-                    omniCloneFootOffset = omniGetCloneFootOffset(omniCloneModel, omniCloneModel.PrimaryPart)
-                    local flat = Vector3.new(camLook.X, 0, camLook.Z)
-                    local yaw  = flat.Magnitude > 0.01
-                        and math.atan2(-flat.X, -flat.Z)
-                        or  select(2, omniCloneModel.PrimaryPart.CFrame:ToEulerAnglesYXZ())
-                    local groundSurfaceY = omniGroundPos.Y - omniFootOffset
-                    local clonePos = Vector3.new(
-                        omniGroundPos.X,
-                        groundSurfaceY + omniCloneFootOffset + omniCloneJumpOffset + OCFG.CLONE_GROUND_EPSILON,
-                        omniGroundPos.Z)
-                    local newCF = CFrame.new(clonePos) * CFrame.Angles(0, yaw, 0)
-                    omniCloneModel:PivotTo(newCF)
-                end
-
-                if omniCamSubjectPart then
-                    omniCamSubjectPart.CFrame = CFrame.new(
-                        omniGroundPos.X,
-                        omniGroundPos.Y + omniCloneJumpOffset + OCFG.DECOY_HEAD_Y,
-                        omniGroundPos.Z)
-                end
-
-                if omniSkyBP2 then
-                    if omniOrbiting then
-                        omniOrbitAngle = omniOrbitAngle + OCFG.ORBIT_SPEED * dt
-                        local ox = omniGroundPos.X + math.cos(omniOrbitAngle) * OCFG.ORBIT_RADIUS
-                        local oz = omniGroundPos.Z + math.sin(omniOrbitAngle) * OCFG.ORBIT_RADIUS
-                        omniSkyBP2.Position = Vector3.new(ox, omniSkyWorldY, oz)
-                    else
-                        omniSkyBP2.Position = Vector3.new(omniGroundPos.X, omniSkyWorldY, omniGroundPos.Z)
-                    end
-                end
-            end
-
-            if omniInSky and myHRP then
-                if math.abs(myHRP.Position.Y - omniSkyWorldY) > 0.5 then
-                    myHRP.CFrame = CFrame.new(myHRP.Position.X, omniSkyWorldY, myHRP.Position.Z)
-                                 * (myHRP.CFrame - myHRP.CFrame.Position)
-                end
+                if omniOrbiting then omniOrbitAngle = omniOrbitAngle + OCFG.ORBIT_SPEED * dt end
             end
 
             if tick() - omniLastPublicUpdate >= 0.1 then
                 omniUpdatePublicState(omniBuildThreats(myHRP))
             end
             omniUpdateExposedData()
-            omniUpdateESP(omniGroundPos)
+            omniUpdateESP(ground)
             return
         end
 
@@ -2171,16 +1553,12 @@ local function omniStart()
 
     omniCharConn = trackConnection(_lplr.CharacterRemoving:Connect(function()
         omniModeX = false; omniModeY = false; omniRmbHeld = false; omni4DPinned = false; omniReleasePending = false
-        omniStopHold()
-        if omniInSky then
-            omniInSky = false; omniOrbiting = false
-            if omniSkyBV  then omniSkyBV:Destroy();  omniSkyBV  = nil end
-            if omniSkyBP2 then omniSkyBP2:Destroy(); omniSkyBP2 = nil end
-        end
+        omniInSky = false; omniOrbiting = false; omniSkyThreat = false
+        if FourD then FourD.Exit("Omniblock", { Land = false }) end
         local char = _lplr.Character
         local hum  = char and char:FindFirstChildOfClass("Humanoid")
         if hum then workspace.CurrentCamera.CameraSubject = hum end
-        omniDestroyDecoy(); omniDestroyCamSubject(); omniClearESP()
+        omniDestroyDecoy(); omniClearESP()
     end))
 end
 
@@ -2236,7 +1614,7 @@ end
 -- Ultra Instinct la usa para medir la distancia de los Dodges desde donde realmente estas.
 function M.GetGroundPosition()
     if not omniInSky then return nil end
-    return omniGroundPos
+    return FourD and FourD.GetGroundPosition() or nil
 end
 
 function M.SetLockModule(lockModule)
@@ -2245,49 +1623,6 @@ end
 
 function M.GetThreatState()
     return omniPublicState
-end
-
--- ═══════════════════════════════════════════════════════════════════════════
---  POSHOTFIXER (corrector de posicion): se carga solo desde GitHub, una sola vez.
---  Lee las APIs de este script (AFO_OMNIBLOCK_API) y te baja si el servidor te deja arriba a ~1500 studs.
---  Si PosHotFixer ya esta cargado (otro script lo trajo antes) no se vuelve a cargar.
---  Para desactivar la carga automatica: getgenv().POSHOTFIXER_NO_AUTOLOAD = true antes de ejecutar.
--- ═══════════════════════════════════════════════════════════════════════════
-do
-    local PHF_URL = "https://raw.githubusercontent.com/AllForOneScripts/Quirks/main/PosHotFixer.lua"
-    local phfEnv = (type(getgenv) == "function" and getgenv()) or _G
-    if rawget(phfEnv, "AFO_POSHOTFIXER_API") == nil
-        and not rawget(phfEnv, "POSHOTFIXER_NO_AUTOLOAD")
-        and not rawget(phfEnv, "AFO_POSHOTFIXER_LOADING") then
-        phfEnv.AFO_POSHOTFIXER_LOADING = true -- evita que dos scripts lo descarguen a la vez
-        task.spawn(function()
-            local ok, err = pcall(function()
-                local body
-                local okGet, res = pcall(function() return game:HttpGet(PHF_URL, true) end)
-                if okGet and type(res) == "string" and #res > 0 then body = res end
-                if not body then
-                    local req = (type(request) == "function" and request)
-                             or (type(http_request) == "function" and http_request)
-                             or (type(syn) == "table" and type(syn.request) == "function" and syn.request)
-                    if req then
-                        local ok2, r = pcall(req, { Url = PHF_URL, Method = "GET" })
-                        if ok2 and type(r) == "table" and type(r.Body) == "string" and #r.Body > 0 then body = r.Body end
-                    end
-                end
-                if not body and type(readfile) == "function" then -- respaldo local
-                    local ok3, r = pcall(readfile, "PosHotFixer.lua")
-                    if ok3 and type(r) == "string" and #r > 0 then body = r end
-                end
-                if not body then error("no se pudo descargar " .. PHF_URL) end
-                local loader = (type(loadstring) == "function" and loadstring) or load
-                local fn, cerr = loader(body, "=PosHotFixer")
-                if not fn then error(tostring(cerr)) end
-                fn()
-            end)
-            phfEnv.AFO_POSHOTFIXER_LOADING = nil
-            if not ok then warn("[Omniblock] PosHotFixer no se pudo cargar: " .. tostring(err)) end
-        end)
-    end
 end
 
 -- Si el modulo se carga otra vez (p. ej. al reaplicar ajustes desde el menu), la instancia
