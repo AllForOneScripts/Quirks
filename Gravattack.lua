@@ -29,8 +29,9 @@ local VELOCIDAD_VUELO = 92
 local PITCH_ZONA_MUERTA = 7
 local FACTOR_ATRAS = 0.8
 local FACTOR_LATERAL = 0.92
-local FACTOR_SUBIDA = 0.9
-local FACTOR_PICADA = 1.35
+local FACTOR_SUBIDA = 1.7
+local FACTOR_PICADA = 2.3
+local ACEL_VERTICAL_EXTRA = 0.9
 local SUAVIZADO_ENTRADA = 18
 local RAMPA_ARRANQUE = 0.15
 local FRENADO_ARRASTRE = 2.4
@@ -112,7 +113,7 @@ local DELTA_V_REF = (POTENCIA_ASCENSO + 1) * ALTURA_DESPEGUE / TIEMPO_ASCENSO_DE
 
 local VIENTO_ACTIVO = true
 local VIENTO_VEL_MIN = 6
-local VIENTO_VEL_MAX = 130
+local VIENTO_VEL_MAX = 240
 local VIENTO_RAYAS = 8
 local VIENTO_VIDA = 0.3
 local VIENTO_LARGO_MAX = 28
@@ -126,8 +127,8 @@ local EFECTO_ATERRIZAJE_NATURAL = true
 local ALTURA_REF_IMPACTO_NATURAL = 45
 
 local CONTROL_VERTICAL_CON_CAMARA = true
-local VELOCIDAD_ASCENSO_MAX = 85
-local VELOCIDAD_PICADA_MAX = 130
+local VELOCIDAD_ASCENSO_MAX = 190
+local VELOCIDAD_PICADA_MAX = 280
 local VELOCIDAD_BOOST = 1.7
 local TECLA_DASH = Enum.KeyCode.Q
 
@@ -435,6 +436,14 @@ local AJUSTES = {
 			get = function() return ENFRIAMIENTO_DASH end, set = function(v) ENFRIAMIENTO_DASH = v end },
 	{ id = "ESCALA_ONDA_MEGA", nombre = "Tamaño de los anillos del impulso", tipo = "number", min = 0.1, max = 1.5,
 			get = function() return ESCALA_ONDA_MEGA end, set = function(v) ESCALA_ONDA_MEGA = v end },
+	{ id = "VELOCIDAD_ASCENSO_MAX", nombre = "Velocidad máx. de subida con la cámara", tipo = "number", min = 20, max = 600,
+			get = function() return VELOCIDAD_ASCENSO_MAX end, set = function(v) VELOCIDAD_ASCENSO_MAX = v end },
+	{ id = "VELOCIDAD_PICADA_MAX", nombre = "Velocidad máx. de bajada con la cámara", tipo = "number", min = 20, max = 800,
+			get = function() return VELOCIDAD_PICADA_MAX end, set = function(v) VELOCIDAD_PICADA_MAX = v end },
+	{ id = "FACTOR_SUBIDA", nombre = "Potencia de subida (x)", tipo = "number", min = 0.3, max = 4,
+			get = function() return FACTOR_SUBIDA end, set = function(v) FACTOR_SUBIDA = v end },
+	{ id = "FACTOR_PICADA", nombre = "Potencia de bajada (x)", tipo = "number", min = 0.3, max = 5,
+			get = function() return FACTOR_PICADA end, set = function(v) FACTOR_PICADA = v end },
 	{ id = "GIRO_DASH", nombre = "Giro del impulso con la cámara (rad/s)", tipo = "number", min = 0, max = 15,
 			get = function() return GIRO_DASH end, set = function(v) GIRO_DASH = v end },
 	{ id = "DISTANCIA_DASH_ATRAS", nombre = "Distancia dash atrás (studs)", tipo = "number", min = 20, max = 600,
@@ -1387,7 +1396,9 @@ local function ActualizarFuerzas()
 		if rap > rapObj + 1 and alineado > 0.5 then
 			a = ACEL_EXCESO_VELOCIDAD
 		else
-			a = ACEL_HORIZONTAL * (1 + GIRO_BOOST_VUELO * (1 - alineado) / 2) * (0.55 + 0.45 * vuelo.rampa)
+			local extraV = 1 + ACEL_VERTICAL_EXTRA * math.abs(vObj.Y) / math.max(rapObj, 1)
+
+			a = ACEL_HORIZONTAL * extraV * (1 + GIRO_BOOST_VUELO * (1 - alineado) / 2) * (0.55 + 0.45 * vuelo.rampa)
 		end
 
 		a = a * (boost and 1.3 or 1)
