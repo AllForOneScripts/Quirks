@@ -308,6 +308,74 @@ local mega = {
 	agarre = nil,
 }
 
+-- ═══════════════════════════════════════════════════════════════════════════
+--  4D MODE (AFO_4DMODE_API): en 4D tu cuerpo real esta en el cielo y lo que ves es el CLON.
+--  Los efectos de Gravattack salen del clon, y la caida epica / el aterrizaje no se hacen.
+-- ═══════════════════════════════════════════════════════════════════════════
+local V4D = {}
+
+function V4D.Api()
+	local api = rawget(ENV, "AFO_4DMODE_API")
+
+	if type(api) == "table" and type(api.IsActive) == "function" then
+		local ok, activo = pcall(api.IsActive)
+
+		if ok and activo == true then return api end
+	end
+
+	return nil
+end
+
+function V4D.Activo()
+	return V4D.Api() ~= nil
+end
+
+function V4D.RaizClon()
+	local api = V4D.Api()
+
+	if not api or type(api.GetCloneRoot) ~= "function" then return nil end
+
+	local ok, raiz = pcall(api.GetCloneRoot)
+
+	if ok and typeof(raiz) == "Instance" and raiz.Parent then return raiz end
+
+	return nil
+end
+
+-- Posicion de la raiz que se VE: el clon en 4D, si no tu cuerpo
+function V4D.PosRaiz()
+	local clon = V4D.RaizClon()
+
+	if clon then return clon.Position end
+
+	return rootPart and rootPart.Position or nil
+end
+
+local velVisual = { pos = nil, t = 0, vel = Vector3.zero }
+
+-- Velocidad de lo que se ve (el clon no tiene fisica: se deduce de lo que se mueve entre frames)
+function V4D.Velocidad()
+	local clon = V4D.RaizClon()
+
+	if not clon then
+		velVisual.pos = nil
+
+		return rootPart and rootPart.AssemblyLinearVelocity or Vector3.zero
+	end
+
+	local ahora = tick()
+
+	if velVisual.pos and ahora > velVisual.t then
+		local v = (clon.Position - velVisual.pos) / (ahora - velVisual.t)
+
+		velVisual.vel = v.Magnitude < 2000 and v or Vector3.zero
+	end
+
+	velVisual.pos, velVisual.t = clon.Position, ahora
+
+	return velVisual.vel
+end
+
 local paramsPersonaje = RaycastParams.new()
 paramsPersonaje.FilterType = Enum.RaycastFilterType.Exclude
 paramsPersonaje.RespectCanCollide = true
@@ -362,6 +430,15 @@ local function PartesPies(char)
 end
 
 local function PosicionPies(char, raiz, hum, snap)
+	if char == nil and raiz == nil then
+		local clon = V4D.RaizClon()
+
+		if clon and clon.Parent then
+			char, raiz = clon.Parent, clon
+			hum = hum or char:FindFirstChildOfClass("Humanoid")
+		end
+	end
+
 	char, raiz, hum = char or character, raiz or rootPart, hum or humanoid
 
 	if not (raiz and raiz.Parent) then return nil end
@@ -2140,7 +2217,8 @@ do
 		if not (rootPart and rootPart.Parent and cam and carpeta) then return end
 
 		local lejos = -dir
-		local pos = rootPart.Position + lejos * 1 + Vector3.new(E.Az(-1.6, 1.6), E.Az(-1.6, 1.6), E.Az(-1.6, 1.6))
+		local centro = V4D.PosRaiz() or rootPart.Position
+		local pos = centro + lejos * 1 + Vector3.new(E.Az(-1.6, 1.6), E.Az(-1.6, 1.6), E.Az(-1.6, 1.6))
 
 		local haciaCam = cam.CFrame.Position - pos
 		haciaCam = haciaCam.Magnitude > 0.01 and haciaCam.Unit or Vector3.new(0, 0, -1)
@@ -2247,7 +2325,7 @@ do
 			and (isFloating or isSlamming or mega.activo or mega.agarre ~= nil)
 			and rootPart and rootPart.Parent and humanoid and humanoid.Health > 0
 
-		local rapidez = activo and math.abs(rootPart.AssemblyLinearVelocity.Y) or 0
+		local rapidez = activo and math.abs(V4D.Velocidad().Y) or 0
 
 		if not activo or rapidez < VIENTO_VEL_MIN then
 			if v.encendido then
@@ -2278,7 +2356,7 @@ do
 
 		local opacidad = 0.82 - 0.55 * k
 		local ancho = 0.45 + 0.55 * k
-		local base = rootPart.Position
+		local base = V4D.PosRaiz() or rootPart.Position
 
 		for _, r in ipairs(v.rayas) do
 			local ang = r.ang + v.fase
@@ -2356,7 +2434,7 @@ do
 		if im.ondaPend and tick() >= im.ondaEn then
 			im.ondaPend = false
 
-			local pos = im.centro or rootPart.Position
+			local pos = im.centro or V4D.PosRaiz() or rootPart.Position
 			local arriba = math.abs(im.dir.X) > 0.95 and Vector3.yAxis or Vector3.xAxis
 
 			E.OndaAire(pos, im.dir, esc, im.fuerza)
@@ -2453,7 +2531,7 @@ do
 
 		fuerza = fuerza or 1
 
-		local pos = rootPart.Position
+		local pos = V4D.PosRaiz() or rootPart.Position
 		local esc = ESCALA_ONDA_MEGA / 0.55
 
 		local dur = math.min(duracion or DURACION_DASH, 0.6)
@@ -3548,6 +3626,15 @@ local function RastrearAterrizaje()
 	local py = rootPart.Position.Y
 	local volando = isFloating
 
+	-- En 4D el cuerpo esta en el cielo: al salir bajaria "1500 studs" y saldria un aterrizaje falso
+	if V4D.Activo() then
+		seguimiento.enAire = false
+		seguimiento.habilidad = false
+		seguimiento.pico = py
+
+		return
+	end
+
 	if humanoid.FloorMaterial == Enum.Material.Air then
 		if not seguimiento.enAire then
 			seguimiento.enAire = true
@@ -4298,6 +4385,9 @@ local function AplastarContraElSuelo()
 		return
 	end
 
+	-- En modo 4D el cuerpo esta en el cielo: no hay caida epica
+	if V4D.Activo() then return end
+
 	if not EnElAire() then return end
 
 	local estabaVolando = isFloating
@@ -4582,6 +4672,10 @@ function M.Start(Keys)
 		end,
 		IsFloating = function()
 			return isFloating
+		end,
+		-- Propulsando de verdad (volando y sin suspension): 4D Mode lo usa para que el clon copie el vuelo
+		IsDriving = function()
+			return (isFloating and not EstaSuspendido()) or mega.activo or mega.agarre ~= nil
 		end,
 		IsMegaImpulse = function()
 				return mega.activo or mega.agarre ~= nil
