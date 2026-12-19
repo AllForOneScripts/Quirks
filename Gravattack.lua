@@ -18,13 +18,8 @@ local IMPULSO_EXPLOSIVO_XZ = 120
 local ALTURA_SALTO_AEREO = 28
 local TIEMPO_SALTO_AEREO = 0.35
 local ALTURA_MEGA_AEREO = 60
-local TIEMPO_ASCENSO_MEGA_AEREO = 0.5
-local TIEMPO_MEGA_AEREO = 0.4
 local MEGA_AEREO_REPETIBLE = true
 
-local TIEMPO_ACTIVAR = 0.75
-local TIEMPO_ACTIVAR_TRAS_SLAM = 0.45
-local TIEMPO_ACTIVAR_HERIDO = 0.25
 local VELOCIDAD_VUELO = 92
 local PITCH_ZONA_MUERTA = 7
 local FACTOR_ATRAS = 0.8
@@ -72,20 +67,6 @@ local FLY_STREAK = "rbxassetid://106822944701902"
 local IDS_MEGA = {
 	shock = "rbxassetid://117592591478260",
 	sfx = "rbxassetid://111391583223900",
-	dash_atras = "rbxassetid://82718659527221",
-	dash_der = "rbxassetid://93831708296422",
-}
-
-local IDS_FLY = {
-	mov_forward = "rbxassetid://46196309",
-	mov_back = "rbxassetid://60882887",
-	mov_brazos = "rbxassetid://233077885",
-	lateral = "rbxassetid://204328711",
-	brazos = "rbxassetid://159223413",
-	turbo_compact = "rbxassetid://180612465",
-	turbo_burst = "rbxassetid://129423030",
-	turbo_pose = "rbxassetid://233322916",
-	turbo_volado = "rbxassetid://313762630",
 }
 
 local IDS_SFX = {
@@ -93,8 +74,6 @@ local IDS_SFX = {
 	aterrizaje = "rbxassetid://121663969839080",
 }
 
-local INICIO_VISUAL_FRACCION = 0.45
-local INICIO_VISUAL_MIN = 0.1
 local ANILLOS_CARGA = 2
 local RADIO_CARGA = 4.5
 local PERIODO_CARGA = 0.45
@@ -131,21 +110,18 @@ local VELOCIDAD_ASCENSO_MAX = 190
 local VELOCIDAD_PICADA_MAX = 280
 local VELOCIDAD_BOOST = 1.7
 local TECLA_DASH = Enum.KeyCode.Q
+local TECLA_VUELO = Enum.KeyCode.C
 
-local DISTANCIA_DASH = 267
+local DISTANCIA_DASH = 299
 local DURACION_DASH = 0.8
-local VELOCIDAD_SALIDA_DASH = 70
-local ACEL_INERCIA_DASH = 10
-local INERCIA_DASH = 2.2
-local INERCIA_ARRASTRE = 1.7
 local GIRO_DASH = 4.5
 local ZONA_MUERTA_Y_DASH = 0.15
 local ESCALA_ONDA_MEGA = 0.55
 local ENFRIAMIENTO_DASH = 0.35
-local DISTANCIA_DASH_ATRAS = 117
-local DURACION_DASH_ATRAS = 0.56
-local DISTANCIA_DASH_LATERAL = 117
-local DURACION_DASH_LATERAL = 0.56
+local DISTANCIA_DASH_ATRAS = 150
+local DURACION_DASH_ATRAS = 0.63
+local DISTANCIA_DASH_LATERAL = 150
+local DURACION_DASH_LATERAL = 0.63
 local BUFFER_DASH = 0.18
 local ACEL_DASH = 100000
 
@@ -187,21 +163,16 @@ local _keys = {}
 local isHoldingSpace = false
 local isFloating = false
 local isSlamming = false
-local holdTimer = 0
 local lastDamageTime = 0
-local lastSlamEndTime = 0
 local estabaSuspendido = false
-local tSuelo = 0
 
 local character, humanoid, rootPart, animator
 local animVuelo, animReSalto, animImpacto, animDespertar
-local FlyAnim = {}
-local animDashAtras, animDashDer
 
 local fuerzaAttach, fuerzaVel, antiGravedad = nil, nil, nil
-local vuelo = { ult = 0, wish = Vector3.zero, rampa = 0, f = 0, s = 0 }
+local vuelo = { ult = 0, wish = Vector3.zero, rampa = 0 }
 
-local dash = { sinSuelo = 0, tipo = "adelante", bufferTipo = "adelante", buffer = 0, fin = 0, listo = 0, dir = Vector3.zero, t0 = 0, dur = 1.2, v0 = 0, c = 0, ult = 0, inerciaFin = 0 }
+local dash = { sinSuelo = 0, tipo = "adelante", bufferTipo = "adelante", buffer = 0, fin = 0, listo = 0, dir = Vector3.zero, t0 = 0, dur = 1.2, v0 = 0, c = 0, ult = 0 }
 local ascenso = { t0 = 0, dur = 0, v0 = 0 }
 
 local function IniciarAscenso(altura, dur)
@@ -308,10 +279,6 @@ local mega = {
 	agarre = nil,
 }
 
--- ═══════════════════════════════════════════════════════════════════════════
---  4D MODE (AFO_4DMODE_API): en 4D tu cuerpo real esta en el cielo y lo que ves es el CLON.
---  Los efectos de Gravattack salen del clon, y la caida epica / el aterrizaje no se hacen.
--- ═══════════════════════════════════════════════════════════════════════════
 local V4D = {}
 
 function V4D.Api()
@@ -342,7 +309,6 @@ function V4D.RaizClon()
 	return nil
 end
 
--- Posicion de la raiz que se VE: el clon en 4D, si no tu cuerpo
 function V4D.PosRaiz()
 	local clon = V4D.RaizClon()
 
@@ -353,7 +319,6 @@ end
 
 local velVisual = { pos = nil, t = 0, vel = Vector3.zero }
 
--- Velocidad de lo que se ve (el clon no tiene fisica: se deduce de lo que se mueve entre frames)
 function V4D.Velocidad()
 	local clon = V4D.RaizClon()
 
@@ -493,16 +458,12 @@ local AJUSTES = {
 		get = function() return ALTURA_SALTO_AEREO end, set = function(v) ALTURA_SALTO_AEREO = v end },
 	{ id = "ALTURA_MEGA_AEREO", nombre = "Altura mega salto aéreo (studs)", tipo = "number", min = 5, max = 400,
 		get = function() return ALTURA_MEGA_AEREO end, set = function(v) ALTURA_MEGA_AEREO = v end },
-	{ id = "TIEMPO_MEGA_AEREO", nombre = "Mantener Space para mega salto (s)", tipo = "number", min = 0.1, max = 2,
-		get = function() return TIEMPO_MEGA_AEREO end, set = function(v) TIEMPO_MEGA_AEREO = v end },
 	{ id = "MEGA_AEREO_REPETIBLE", nombre = "Encadenar mega saltos al mantener", tipo = "bool",
 		get = function() return MEGA_AEREO_REPETIBLE end, set = function(v) MEGA_AEREO_REPETIBLE = v end },
 	{ id = "VELOCIDAD_CAIDA_PLANEO", nombre = "Descenso al planear (negativo = baja)", tipo = "number", min = -60, max = 0,
 		get = function() return VELOCIDAD_CAIDA_PLANEO end, set = function(v) VELOCIDAD_CAIDA_PLANEO = v end },
 	{ id = "VELOCIDAD_SUSTENTACION", nombre = "Descenso con Space mantenido", tipo = "number", min = -20, max = 5,
 		get = function() return VELOCIDAD_SUSTENTACION end, set = function(v) VELOCIDAD_SUSTENTACION = v end },
-	{ id = "ACEL_VERTICAL_FRENAR_SOSTENIENDO", nombre = "Freno de subida (Space mantenido)", tipo = "number", min = 0.5, max = 100,
-		get = function() return ACEL_VERTICAL_FRENAR_SOSTENIENDO end, set = function(v) ACEL_VERTICAL_FRENAR_SOSTENIENDO = v end },
 	{ id = "ACEL_VERTICAL_FRENAR_SUELTO", nombre = "Freno de subida (Space suelto)", tipo = "number", min = 0.5, max = 100,
 		get = function() return ACEL_VERTICAL_FRENAR_SUELTO end, set = function(v) ACEL_VERTICAL_FRENAR_SUELTO = v end },
 	{ id = "DISTANCIA_DASH", nombre = "Distancia del impulso (studs)", tipo = "number", min = 20, max = 800,
@@ -529,8 +490,6 @@ local AJUSTES = {
 			get = function() return DISTANCIA_DASH_LATERAL end, set = function(v) DISTANCIA_DASH_LATERAL = v end },
 	{ id = "AGARRE_TOLERANCIA", nombre = "Tolerancia lateral del agarre (studs)", tipo = "number", min = 1, max = 60,
 			get = function() return AGARRE_TOLERANCIA end, set = function(v) AGARRE_TOLERANCIA = v end },
-	{ id = "TIEMPO_ACTIVAR", nombre = "Mantener Space para activar (s)", tipo = "number", min = 0.1, max = 3,
-			get = function() return TIEMPO_ACTIVAR end, set = function(v) TIEMPO_ACTIVAR = v end },
 	{ id = "VIENTO_ACTIVO", nombre = "Hilos de viento al subir/bajar", tipo = "bool",
 			get = function() return VIENTO_ACTIVO end, set = function(v) VIENTO_ACTIVO = v end },
 	{ id = "AGARRE_SOLTAR_RETROCEDER", nombre = "Soltar agarre al retroceder", tipo = "bool",
@@ -566,719 +525,6 @@ local function DetenerAnimacionesCustom(fadeTime)
 	if animReSalto and animReSalto.IsPlaying then animReSalto:Stop(fadeTime) end
 	if animImpacto and animImpacto.IsPlaying then animImpacto:Stop(fadeTime) end
 	if animDespertar and animDespertar.IsPlaying then animDespertar:Stop(fadeTime) end
-	FlyAnim.DetenerTodo(fadeTime)
-	if animDashAtras and animDashAtras.IsPlaying then animDashAtras:Stop(fadeTime) end
-	if animDashDer and animDashDer.IsPlaying then animDashDer:Stop(fadeTime) end
-end
-
-local FLYANIM = {
-	TIEMPO_QUIETO = 1.2,
-	FADE = 0.10,
-	INICIO_A = 0.40,
-	INICIO_D = 0.85,
-	PESO_LATERAL = 0.40,
-	OSCILA_RIGHT = 0.25,
-	OSCILA_LEFT = 0.50,
-	OSCILA_VEL = 0.01,
-	DEBOUNCE = 0.03,
-	VEL_ATRAS_NORMAL = 0.14,
-	VEL_ATRAS_RAPIDO = 0.24,
-	LATERAL_LERP_VEL = 0.18,
-	PASO = 0.05,
-	UMBRAL_ENTRADA = 0.35,
-	TURBO_INCL = 25,
-	TURBO_ALTURA = 2,
-	TURBO_FRAME_POSE = 0.1,
-	TURBO_FRAME_VOLADO = 0.35,
-	TURBO_CONTRAER = 0.12,
-	TURBO_RAFAGA = 0.08,
-	LINEA_CONTRAER = 1.2,
-	LINEA_RAFAGA = 0.5,
-	TURBO_DESPEGUE = 90,
-}
-
-local FA = FlyAnim
-
-FA.mov = {}
-FA.turbo = {}
-FA.joint = nil
-FA.c0 = nil
-FA.c0Cache = setmetatable({}, { __mode = "k" })
-FA.c0Token = 0
-FA.token = 0
-FA.turboActivo = false
-FA.turboConn = nil
-FA.sig = -1
-FA.sigT = 0
-FA.pendiente = false
-FA.quieto = 0
-FA.brazosActivo = false
-FA.acum = 0
-FA.verif = 0
-FA.ocupado = false
-FA.estado = "NEUTRAL"
-FA.piernaA, FA.piernaD, FA.piernaS = 0.50, 0.25, 0.50
-FA.contA, FA.contD, FA.contS = 0, 0, 0
-FA.lat = { activo = false, listo = false, objetivo = 0, actual = 0 }
-FA.atr = { activo = false, listo = false, objetivo = 0, actual = 0, vel = 0.14, dir = 1, t = 0 }
-
-local function jugar(pista, fade)
-	if pista and not pista.IsPlaying then
-		pcall(function()
-			pista:Play(fade or FLYANIM.FADE)
-		end)
-	end
-end
-
-local function parar(pista, fade)
-	if pista and pista.IsPlaying then
-		pcall(function()
-			pista:Stop(fade or FLYANIM.FADE)
-		end)
-	end
-end
-
-local function congelar(pista, frame)
-	if pista and pista.IsPlaying then
-		if pista.Speed ~= 0 then
-			pcall(function()
-				pista:AdjustSpeed(0)
-			end)
-		end
-
-		if math.abs(pista.TimePosition - frame) > 0.002 then
-			pista.TimePosition = frame
-		end
-	end
-end
-
-function FA.Cargar()
-	FA.Descargar()
-
-	if not (animator and rootPart) then return end
-
-	local function cargar(id, prioridad, bucle)
-		local anim = Instance.new("Animation")
-		anim.AnimationId = id
-
-		local ok, pista = pcall(function()
-			return animator:LoadAnimation(anim)
-		end)
-
-		anim:Destroy()
-
-		if not ok or not pista then return nil end
-
-		pista.Priority = prioridad
-		pista.Looped = bucle
-
-		return pista
-	end
-
-	local A3 = Enum.AnimationPriority.Action3
-	local A4 = Enum.AnimationPriority.Action4
-
-	FA.mov = {
-		forward = cargar(IDS_FLY.mov_forward, A3, true),
-		back = cargar(IDS_FLY.mov_back, A3, true),
-		brazosMov = cargar(IDS_FLY.mov_brazos, A3, true),
-		lateral = cargar(IDS_FLY.lateral, A3, false),
-		brazos = cargar(IDS_FLY.brazos, A3, true),
-	}
-
-	FA.turbo = {
-		compact = cargar(IDS_FLY.turbo_compact, A4, false),
-		burst = cargar(IDS_FLY.turbo_burst, A4, false),
-		pose = cargar(IDS_FLY.turbo_pose, A4, true),
-		volado = cargar(IDS_FLY.turbo_volado, A4, true),
-	}
-
-	local rj = rootPart:FindFirstChild("RootJoint")
-
-	if not rj and character then
-		local lt = character:FindFirstChild("LowerTorso")
-
-		rj = lt and lt:FindFirstChild("Root")
-	end
-
-	if rj and rj:IsA("Motor6D") then
-		if FA.c0Cache[rj] == nil then
-			FA.c0Cache[rj] = rj.C0
-		end
-
-		FA.joint = rj
-		FA.c0 = FA.c0Cache[rj]
-
-		pcall(function()
-			rj.C0 = FA.c0
-		end)
-	end
-
-	task.spawn(function()
-		local lista = {}
-
-		for _, id in pairs(IDS_FLY) do
-			local a = Instance.new("Animation")
-			a.AnimationId = id
-			table.insert(lista, a)
-		end
-
-		pcall(function()
-			game:GetService("ContentProvider"):PreloadAsync(lista)
-		end)
-
-		for _, a in ipairs(lista) do
-			a:Destroy()
-		end
-	end)
-end
-
-function FA.Descargar()
-	FA.token += 1
-	FA.c0Token += 1
-	FA.turboActivo = false
-
-	if FA.turboConn then
-		FA.turboConn:Disconnect()
-		FA.turboConn = nil
-	end
-
-	FA.lat.activo = false
-	FA.atr.activo = false
-	FA.brazosActivo = false
-
-	for _, grupo in ipairs({ FA.mov, FA.turbo }) do
-		for _, pista in pairs(grupo) do
-			pcall(function()
-				pista:Stop(0)
-			end)
-		end
-	end
-
-	FA.mov, FA.turbo = {}, {}
-
-	if FA.joint and FA.c0 then
-		pcall(function()
-			FA.joint.C0 = FA.c0
-		end)
-	end
-
-	FA.joint, FA.c0 = nil, nil
-	FA.sig = -1
-end
-
-function FA.Reiniciar()
-	FA.sig = -1
-	FA.quieto = 0
-	FA.ocupado = false
-	FA.pendiente = false
-end
-
-function FA.Estado(w, s, a, d)
-	if w and a and d then return "W_SOLO" end
-	if s and a and d then return "S_SOLO" end
-	if a and d and not w and not s then return "NEUTRAL" end
-	if w and a and not d then return "W_A" end
-	if w and d and not a then return "W_D" end
-	if s and a and not d then return "S_A" end
-	if s and d and not a then return "S_D" end
-	if w and not s and not a and not d then return "W_SOLO" end
-	if s and not w and not a and not d then return "S_SOLO" end
-	if a and not d and not w and not s then return "A_SOLO" end
-	if d and not a and not w and not s then return "D_SOLO" end
-
-	return "NEUTRAL"
-end
-
-function FA.PiernaAtras(a, d)
-	if a then
-		FA.contA += 1
-
-		if FA.contA >= 5 then
-			FA.piernaA = (FA.piernaA == FLYANIM.OSCILA_LEFT) and FLYANIM.OSCILA_RIGHT or FLYANIM.OSCILA_LEFT
-			FA.contA = 0
-		end
-
-		return FA.piernaA
-	elseif d then
-		FA.contD += 1
-
-		if FA.contD >= 5 then
-			FA.piernaD = (FA.piernaD == FLYANIM.OSCILA_RIGHT) and FLYANIM.OSCILA_LEFT or FLYANIM.OSCILA_RIGHT
-			FA.contD = 0
-		end
-
-		return FA.piernaD
-	end
-
-	FA.contS += 1
-
-	if FA.contS >= 5 then
-		FA.piernaS = (FA.piernaS == FLYANIM.OSCILA_LEFT) and FLYANIM.OSCILA_RIGHT or FLYANIM.OSCILA_LEFT
-		FA.contS = 0
-	end
-
-	return FA.piernaS
-end
-
-function FA.MatarAtras()
-	local atr, m = FA.atr, FA.mov
-
-	if not atr.activo then return end
-
-	atr.activo = false
-
-	if m.back then
-		pcall(function()
-			m.back:AdjustSpeed(1)
-		end)
-	end
-
-	parar(m.back)
-	parar(m.brazosMov)
-end
-
-function FA.LanzarAtras(a, d, rapido)
-	local atr, m = FA.atr, FA.mov
-
-	if not m.back then return end
-
-	atr.objetivo = FA.PiernaAtras(a, d)
-	atr.vel = rapido and FLYANIM.VEL_ATRAS_RAPIDO or FLYANIM.VEL_ATRAS_NORMAL
-
-	if atr.activo then return end
-
-	atr.activo = true
-	atr.listo = false
-	atr.actual = atr.objetivo
-	atr.dir = 1
-	atr.t = 0
-
-	jugar(m.back)
-	jugar(m.brazosMov)
-end
-
-function FA.MatarLateral()
-	local lat = FA.lat
-
-	if lat.activo then
-		lat.activo = false
-		parar(FA.mov.lateral)
-	end
-end
-
-function FA.LanzarLateral(destino)
-	local lat, m = FA.lat, FA.mov
-
-	if not m.lateral then return end
-
-	lat.objetivo = destino
-
-	if lat.activo then return end
-
-	lat.activo = true
-	lat.listo = false
-	lat.actual = destino
-
-	jugar(m.lateral)
-end
-
-function FA.Evaluar(w, s, a, d)
-	local m = FA.mov
-
-	if not m.forward then return end
-
-	local estado = FA.Estado(w, s, a, d)
-
-	FA.estado = estado
-
-	local diagonalTrasera = (s and a and not w and not d) or (s and d and not w and not a)
-
-	local function adelante()
-		jugar(m.forward)
-
-		if m.forward.IsPlaying then
-			pcall(function()
-				m.forward:AdjustWeight(1.0, FLYANIM.FADE)
-			end)
-		end
-	end
-
-	if estado == "W_SOLO" then
-		FA.MatarAtras()
-		FA.MatarLateral()
-		jugar(m.forward)
-	elseif estado == "S_SOLO" then
-		FA.MatarLateral()
-		parar(m.forward)
-		FA.LanzarAtras(a, d, false)
-	elseif estado == "W_A" or estado == "A_SOLO" then
-		FA.MatarAtras()
-		adelante()
-		FA.LanzarLateral(FLYANIM.INICIO_A)
-	elseif estado == "W_D" or estado == "D_SOLO" then
-		FA.MatarAtras()
-		adelante()
-		FA.LanzarLateral(FLYANIM.INICIO_D)
-	elseif estado == "S_A" then
-		parar(m.forward)
-		FA.LanzarAtras(a, d, diagonalTrasera)
-		FA.LanzarLateral(FLYANIM.INICIO_A)
-	elseif estado == "S_D" then
-		parar(m.forward)
-		FA.LanzarAtras(a, d, diagonalTrasera)
-		FA.LanzarLateral(FLYANIM.INICIO_D)
-	else
-		FA.MatarAtras()
-		FA.MatarLateral()
-		parar(m.forward)
-		parar(m.brazosMov)
-	end
-end
-
-function FA.ActualizarPistas()
-	local atr, lat, m = FA.atr, FA.lat, FA.mov
-
-	if atr.activo and m.back then
-		local largo = m.back.Length
-
-		if largo > 0 then
-			if not atr.listo then
-				atr.listo = true
-
-				pcall(function()
-					m.back:AdjustSpeed(0)
-				end)
-			end
-
-			local delta = atr.objetivo - atr.actual
-
-			if math.abs(delta) < atr.vel then
-				atr.actual = atr.objetivo
-			else
-				atr.actual += (delta > 0 and atr.vel or -atr.vel)
-			end
-
-			atr.t += FLYANIM.PASO
-
-			if atr.t >= 0.8 then
-				atr.dir = -atr.dir
-				atr.t = 0
-			end
-
-			local osc = atr.dir * FLYANIM.OSCILA_VEL * atr.t / 0.8 * 0.04
-
-			m.back.TimePosition = largo * math.clamp(atr.actual + osc, 0, 1)
-		end
-	end
-
-	if lat.activo and m.lateral then
-		local largo = m.lateral.Length
-
-		if largo > 0 then
-			if not lat.listo then
-				lat.listo = true
-
-				pcall(function()
-					m.lateral:AdjustSpeed(0)
-					m.lateral:AdjustWeight(FLYANIM.PESO_LATERAL, FLYANIM.FADE)
-				end)
-			end
-
-			local delta = lat.objetivo - lat.actual
-
-			if math.abs(delta) < FLYANIM.LATERAL_LERP_VEL then
-				lat.actual = lat.objetivo
-			else
-				lat.actual += (delta > 0 and FLYANIM.LATERAL_LERP_VEL or -FLYANIM.LATERAL_LERP_VEL)
-			end
-
-			m.lateral.TimePosition = largo * lat.actual
-		end
-	end
-end
-
-function FA.DetenerMovimiento(fade)
-	fade = fade or FLYANIM.FADE
-
-	local m = FA.mov
-
-	if FA.atr.activo and m.back then
-		pcall(function()
-			m.back:AdjustSpeed(1)
-		end)
-	end
-
-	FA.atr.activo = false
-	FA.lat.activo = false
-	FA.brazosActivo = false
-	FA.quieto = 0
-	FA.estado = "NEUTRAL"
-	FA.sig = -1
-
-	parar(m.forward, fade)
-	parar(m.back, fade)
-	parar(m.brazosMov, fade)
-	parar(m.lateral, fade)
-	parar(m.brazos, fade)
-end
-
-function FA.RestaurarC0(inmediato)
-	local rj, c0 = FA.joint, FA.c0
-
-	if not (rj and c0) then return end
-
-	FA.c0Token += 1
-
-	local mi = FA.c0Token
-
-	if inmediato then
-		pcall(function()
-			rj.C0 = c0
-		end)
-
-		return
-	end
-
-	local inicio = rj.C0
-	local t0 = tick()
-
-	task.spawn(function()
-		while true do
-			if mi ~= FA.c0Token then return end
-
-			local k = math.clamp((tick() - t0) / 0.18, 0, 1)
-
-			pcall(function()
-				rj.C0 = inicio:Lerp(c0, k * k * (3 - 2 * k))
-			end)
-
-			if k >= 1 then return end
-
-			task.wait()
-		end
-	end)
-end
-
-function FA.IniciarTurbo()
-	if FA.turboActivo then return end
-
-	local t = FA.turbo
-
-	if not (t.pose and t.volado) then return end
-
-	FA.turboActivo = true
-	FA.token += 1
-	FA.c0Token += 1
-
-	local mi = FA.token
-	local rj, c0 = FA.joint, FA.c0
-
-	FA.DetenerMovimiento(0.08)
-
-	task.spawn(function()
-		local function fuera()
-			return mi ~= FA.token or not FA.turboActivo
-		end
-
-		local D1, D2 = FLYANIM.TURBO_CONTRAER, FLYANIM.TURBO_RAFAGA
-
-		if t.compact then
-			t.compact.Looped = false
-
-			pcall(function()
-				t.compact:Play(0.03)
-				t.compact:AdjustSpeed(FLYANIM.LINEA_CONTRAER / D1)
-			end)
-		end
-
-		local t1 = tick()
-
-		while true do
-			if fuera() then return end
-
-			local k = math.clamp((tick() - t1) / D1, 0, 1)
-
-			if rj and c0 then
-				pcall(function()
-					rj.C0 = c0 * CFrame.Angles(math.rad(k * FLYANIM.TURBO_DESPEGUE), 0, 0)
-				end)
-			end
-
-			if k >= 1 then break end
-
-			task.wait()
-		end
-
-		parar(t.compact, 0.03)
-
-		if t.burst then
-			t.burst.Looped = false
-
-			pcall(function()
-				t.burst:Play(0.03)
-				t.burst:AdjustSpeed(FLYANIM.LINEA_RAFAGA / D2)
-			end)
-		end
-
-		t.pose.Looped = true
-		t.volado.Looped = true
-
-		pcall(function()
-			t.pose:Play(D2)
-			t.volado:Play(D2)
-		end)
-
-		local contraido = c0 and c0 * CFrame.Angles(math.rad(FLYANIM.TURBO_DESPEGUE), 0, 0)
-		local vuelo = c0 and c0 * CFrame.new(0, FLYANIM.TURBO_ALTURA, 0) * CFrame.Angles(math.rad(FLYANIM.TURBO_INCL), 0, 0)
-		local t2 = tick()
-
-		while true do
-			if fuera() then return end
-
-			local k = math.clamp((tick() - t2) / D2, 0, 1)
-
-			if rj and contraido then
-				pcall(function()
-					rj.C0 = contraido:Lerp(vuelo, k * k * (3 - 2 * k))
-				end)
-			end
-
-			congelar(t.pose, FLYANIM.TURBO_FRAME_POSE)
-			congelar(t.volado, FLYANIM.TURBO_FRAME_VOLADO)
-
-			if k >= 1 then break end
-
-			task.wait()
-		end
-
-		parar(t.burst, 0.12)
-
-		FA.turboConn = RunService.RenderStepped:Connect(function()
-			if fuera() then
-				if FA.turboConn then
-					FA.turboConn:Disconnect()
-					FA.turboConn = nil
-				end
-
-				return
-			end
-
-			congelar(t.pose, FLYANIM.TURBO_FRAME_POSE)
-			congelar(t.volado, FLYANIM.TURBO_FRAME_VOLADO)
-
-			if rj and vuelo then
-				rj.C0 = vuelo
-			end
-		end)
-	end)
-end
-
-function FA.TerminarTurbo(inmediato)
-	if not FA.turboActivo then return end
-
-	FA.turboActivo = false
-	FA.token += 1
-
-	if FA.turboConn then
-		FA.turboConn:Disconnect()
-		FA.turboConn = nil
-	end
-
-	local t = FA.turbo
-	local fade = inmediato and 0.05 or 0.25
-
-	parar(t.compact, 0.1)
-	parar(t.burst, 0.1)
-	parar(t.pose, fade)
-	parar(t.volado, fade)
-
-	FA.RestaurarC0(inmediato)
-	FA.sig = -1
-end
-
-function FA.DetenerTodo(fade)
-	FA.DetenerMovimiento(fade)
-	FA.TerminarTurbo((fade or 0.2) <= 0.05)
-end
-
-function FA.Actualizar(dt)
-	if not (animator and rootPart) then return end
-
-	local ocupado = mega.activo or mega.agarre ~= nil or FA.turboActivo or isSlamming
-		or (animReSalto and animReSalto.IsPlaying)
-		or (animDespertar and animDespertar.IsPlaying)
-		or (animImpacto and animImpacto.IsPlaying)
-
-	if ocupado then
-		if not FA.ocupado then
-			FA.ocupado = true
-			FA.DetenerMovimiento(0.08)
-		end
-
-		return
-	end
-
-	if FA.ocupado then
-		FA.ocupado = false
-		FA.sig = -1
-	end
-
-	local ahora = tick()
-	local u = FLYANIM.UMBRAL_ENTRADA
-	local f, s = vuelo.f, vuelo.s
-	local w, sD, a, d = f > u, f < -u, s < -u, s > u
-	local sig = (w and 1 or 0) + (sD and 2 or 0) + (a and 4 or 0) + (d and 8 or 0)
-
-	if sig ~= FA.sig then
-		FA.sig = sig
-		FA.sigT = ahora
-		FA.pendiente = true
-	end
-
-	if FA.pendiente and ahora - FA.sigT >= FLYANIM.DEBOUNCE then
-		FA.pendiente = false
-		FA.Evaluar(w, sD, a, d)
-	end
-
-	FA.acum += dt
-
-	if FA.acum >= FLYANIM.PASO then
-		FA.acum = 0
-		FA.ActualizarPistas()
-	end
-
-	local m = FA.mov
-
-	if sig ~= 0 then
-		FA.quieto = 0
-
-		if FA.brazosActivo then
-			FA.brazosActivo = false
-			parar(m.brazos)
-		end
-	else
-		FA.quieto += dt
-
-		if FA.quieto >= FLYANIM.TIEMPO_QUIETO and not FA.brazosActivo then
-			FA.brazosActivo = true
-			jugar(m.brazos)
-		end
-	end
-
-	FA.verif += dt
-
-	if FA.verif >= 0.25 then
-		FA.verif = 0
-
-		local reproduciendo = (m.forward and m.forward.IsPlaying)
-			or (m.back and m.back.IsPlaying)
-			or (m.lateral and m.lateral.IsPlaying)
-
-		if (sig ~= 0) ~= (reproduciendo and true or false) and not FA.pendiente then
-			FA.Evaluar(w, sD, a, d)
-		end
-	end
 end
 
 local function DestruirFuerzas()
@@ -1317,7 +563,41 @@ local function CrearFuerzas()
 	fuerzaVel.Parent = rootPart
 end
 
+local estadosVuelo = {
+	Enum.HumanoidStateType.Running,
+	Enum.HumanoidStateType.RunningNoPhysics,
+	Enum.HumanoidStateType.Landed,
+	Enum.HumanoidStateType.Jumping,
+}
+
+local estadosPrevios = {}
+
+local function BloquearEstadosSuelo()
+	if not humanoid then return end
+
+	for _, st in ipairs(estadosVuelo) do
+		if estadosPrevios[st] == nil then
+			local ok, v = pcall(humanoid.GetStateEnabled, humanoid, st)
+
+			estadosPrevios[st] = (ok and v ~= nil) and v or true
+		end
+
+		pcall(humanoid.SetStateEnabled, humanoid, st, false)
+	end
+end
+
+local function RestaurarEstadosSuelo()
+	if humanoid then
+		for st, v in pairs(estadosPrevios) do
+			pcall(humanoid.SetStateEnabled, humanoid, st, v)
+		end
+	end
+
+	estadosPrevios = {}
+end
+
 local function ApagarFuerzas()
+	RestaurarEstadosSuelo()
 	if antiGravedad then
 		antiGravedad.Enabled = false
 		antiGravedad.Force = Vector3.zero
@@ -1330,6 +610,7 @@ local function ApagarFuerzas()
 end
 
 local function EncenderFuerzas()
+	BloquearEstadosSuelo()
 	if not fuerzaVel or not antiGravedad then return end
 
 	antiGravedad.Enabled = true
@@ -1435,13 +716,20 @@ local function ActualizarFuerzas()
 	local f = conInput and moveDir:Dot(plano) or 0
 	local s = conInput and moveDir:Dot(derecha) or 0
 
-	vuelo.f, vuelo.s = f, s
-	local deseo = adelante * (f * (f < 0 and FACTOR_ATRAS or 1)) + derecha * (s * FACTOR_LATERAL)
+	local subir = not escribiendo and UserInputService:IsKeyDown(Enum.KeyCode.Space)
+	local bajar = not escribiendo
+		and (UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) or UserInputService:IsKeyDown(Enum.KeyCode.RightControl))
+	local vert = (subir and 1 or 0) - (bajar and 1 or 0)
+	local deseo = adelante * (f * (f < 0 and FACTOR_ATRAS or 1)) + derecha * (s * FACTOR_LATERAL) + Vector3.new(0, vert, 0)
+
+	if deseo.Magnitude > 1 then
+		deseo = deseo.Unit
+	end
 
 	vuelo.wish = vuelo.wish:Lerp(deseo, 1 - math.exp(-dt * SUAVIZADO_ENTRADA))
 
 	local wish = vuelo.wish
-	local hayEntrada = conInput and wish.Magnitude > 0.02
+	local hayEntrada = (conInput or vert ~= 0) and wish.Magnitude > 0.02
 	local vObj = Vector3.zero
 
 	if hayEntrada then
@@ -1484,12 +772,7 @@ local function ActualizarFuerzas()
 	else
 		vuelo.rampa = math.max(0, vuelo.rampa - dt / 0.1)
 
-		if ahora < dash.inerciaFin then
-			local aI = ACEL_INERCIA_DASH + rap * INERCIA_ARRASTRE
-
-			nuevaVel = AcercarVector(vel, Vector3.zero, aI * dt)
-			aUsada = aI
-		else
+		do
 			local velH = Vector3.new(vel.X, 0, vel.Z)
 			local aH = ACEL_FRENADO + velH.Magnitude * FRENADO_ARRASTRE
 			local baseV = isHoldingSpace and ACEL_VERTICAL_FRENAR_SOSTENIENDO or ACEL_VERTICAL_FRENAR_SUELTO
@@ -3604,7 +2887,6 @@ local function CaidaEpica(altura, sueloDado, opciones)
 		if not _isActive then return end
 
 		isSlamming = false
-		lastSlamEndTime = tick()
 	end)
 
 	return true
@@ -3626,7 +2908,6 @@ local function RastrearAterrizaje()
 	local py = rootPart.Position.Y
 	local volando = isFloating
 
-	-- En 4D el cuerpo esta en el cielo: al salir bajaria "1500 studs" y saldria un aterrizaje falso
 	if V4D.Activo() then
 		seguimiento.enAire = false
 		seguimiento.habilidad = false
@@ -3668,119 +2949,6 @@ local function RastrearAterrizaje()
 	seguimiento.pico = py
 end
 
-local function PonerPoseBrazos(activa)
-	if activa then
-		FlyAnim.IniciarTurbo()
-	else
-		FlyAnim.TerminarTurbo(false)
-	end
-end
-
-local tokenAnimDash = 0
-
-local function PistaDash(tipo)
-	local derecha = tipo == "der"
-	local pista = derecha and animDashDer or animDashAtras
-
-	if pista then return pista end
-
-	local an = animator or (humanoid and humanoid:FindFirstChildOfClass("Animator"))
-
-	if not an then return nil end
-
-	local anim = Instance.new("Animation")
-	anim.AnimationId = derecha and IDS_MEGA.dash_der or IDS_MEGA.dash_atras
-
-	local ok, nueva = pcall(function()
-		return an:LoadAnimation(anim)
-	end)
-
-	if not ok or not nueva then return nil end
-
-	nueva.Priority = Enum.AnimationPriority.Action4
-	nueva.Looped = false
-
-	if derecha then
-		animDashDer = nueva
-	else
-		animDashAtras = nueva
-	end
-
-	return nueva
-end
-
-local function ReproducirAnimDash(tipo)
-	local pista = PistaDash(tipo)
-
-	if not pista then
-		warn("[Gravattack] no se pudo cargar la animacion del dash (" .. tostring(tipo) .. ")")
-		return
-	end
-
-	tokenAnimDash += 1
-
-	local miToken = tokenAnimDash
-
-	task.spawn(function()
-		local limite = tick() + 2
-
-		while pista.Length == 0 and tick() < limite do
-			task.wait()
-		end
-
-		if miToken ~= tokenAnimDash or not mega.activo then return end
-
-		if pista.Length == 0 then
-			warn("[Gravattack] la animacion del dash no cargo (" .. tostring(tipo) .. "); se recargara en el siguiente dash")
-
-			if tipo == "der" then
-				animDashDer = nil
-			else
-				animDashAtras = nil
-			end
-
-			return
-		end
-
-		if animImpacto and animImpacto.IsPlaying then
-			animImpacto:Stop(0.04)
-		end
-
-		if animReSalto and animReSalto.IsPlaying then
-			animReSalto:Stop(0.04)
-		end
-
-		FlyAnim.DetenerMovimiento(0.04)
-
-		if animDespertar and animDespertar.IsPlaying then
-			animDespertar:Stop(0.04)
-		end
-
-		pcall(function()
-			if pista.IsPlaying then
-				pista:Stop(0)
-			end
-
-			pista.Looped = false
-			pista.Priority = Enum.AnimationPriority.Action4
-			pista:Play(0.04, 1, 1)
-			pista:AdjustSpeed(3.0)
-		end)
-	end)
-end
-
-local function PararAnimDash()
-	tokenAnimDash += 1
-
-	for _, pista in ipairs({ animDashAtras, animDashDer }) do
-		if pista and pista.IsPlaying then
-			pcall(function()
-				pista:Stop(0.1)
-			end)
-		end
-	end
-end
-
 local IniciarDash
 
 local function TerminarMega()
@@ -3789,8 +2957,6 @@ local function TerminarMega()
 	mega.activo = false
 	dash.fin = 0
 
-	PonerPoseBrazos(false)
-	PararAnimDash()
 	FX.FinDash()
 end
 
@@ -3948,7 +3114,6 @@ local function SoltarAgarre()
 		rootPart.AssemblyLinearVelocity = Vector3.new(v.X, 0, v.Z)
 	end
 
-	dash.inerciaFin = tick() + INERCIA_DASH
 	dash.sinSuelo = tick() + 0.45
 end
 
@@ -3974,7 +3139,6 @@ local function IniciarAgarre(troot)
 	mega.activo = false
 	dash.fin = 0
 
-	PonerPoseBrazos(false)
 	FX.FinDash()
 
 	pcall(FX.AnilloShigaraki, troot.Position, dash.dir, 1, 5, 0.25, 0.3, 0)
@@ -4160,13 +3324,11 @@ local function RevisarImpactoSuelo(dt)
 	TerminarMega()
 
 	isFloating = false
-	holdTimer = 0
 	ApagarFuerzas()
 	FX.Cancelar()
 
 	if not CaidaEpica(altura, suelo, { velocidad = velocidad, xz = suelo }) then
 		isSlamming = false
-		lastSlamEndTime = tick()
 	end
 
 	return true
@@ -4207,10 +3369,7 @@ local function MegaPaso(dt)
 			if RevisarAgarre(dt) then return end
 			if not ApuntandoAlObjetivo() and RevisarImpactoSuelo(dt) then return end
 
-			PonerPoseBrazos((tick() - dash.t0) / math.max(dash.dur, 0.05) < 0.8)
 		end
-	elseif FlyAnim.turboActivo then
-		PonerPoseBrazos(false)
 	end
 end
 
@@ -4267,21 +3426,16 @@ function IniciarDash(tipo)
 	dash.t0 = ahora
 	dash.ult = ahora
 	dash.dur = math.max(duracion, 0.2)
-	dash.v0, dash.c = ResolverImpulso(distancia, dash.dur, VELOCIDAD_SALIDA_DASH)
+	local salida = VELOCIDAD_VUELO * (UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) and VELOCIDAD_BOOST or 1)
+
+	dash.v0, dash.c = ResolverImpulso(distancia, dash.dur, salida)
 	dash.fin = ahora + dash.dur
-	dash.inerciaFin = dash.fin + INERCIA_DASH
 	dash.sinSuelo = dash.fin + 0.4
 	dash.listo = ahora + ENFRIAMIENTO_DASH
 
 	mega.activo = true
 	mega.t0 = ahora
 	mega.dir = dir
-
-	PonerPoseBrazos(tipo == "adelante")
-
-	if tipo ~= "adelante" then
-		ReproducirAnimDash(tipo)
-	end
 
 	pcall(FX.Dash, dir, dash.dur, tipo == "adelante" and 1 or 0.7)
 end
@@ -4302,7 +3456,6 @@ local function PegarALaCabeza(objetivoRoot)
 			or not objetivoRoot or not objetivoRoot.Parent then
 			if conexion then conexion:Disconnect() end
 			isSlamming = false
-			lastSlamEndTime = tick()
 			return
 		end
 
@@ -4374,7 +3527,6 @@ local function PegarALaCabeza(objetivoRoot)
 			velocidadObjetivo.X, VELOCIDAD_DESCENSO_SLAM, velocidadObjetivo.Z
 		)
 		isSlamming = false
-		lastSlamEndTime = tick()
 	end)
 
 	table.insert(_conns, conexion)
@@ -4385,7 +3537,6 @@ local function AplastarContraElSuelo()
 		return
 	end
 
-	-- En modo 4D el cuerpo esta en el cielo: no hay caida epica
 	if V4D.Activo() then return end
 
 	if not EnElAire() then return end
@@ -4405,7 +3556,6 @@ local function AplastarContraElSuelo()
 		end
 
 		isFloating = false
-		holdTimer = 0
 		ApagarFuerzas()
 		FX.Cancelar()
 
@@ -4434,7 +3584,6 @@ local function AplastarContraElSuelo()
 	end
 
 	isFloating = false
-	holdTimer = 0
 	ApagarFuerzas()
 	FX.Cancelar()
 
@@ -4442,7 +3591,6 @@ local function AplastarContraElSuelo()
 
 	if not CaidaEpica(altura, suelo) then
 		isSlamming = false
-		lastSlamEndTime = tick()
 	end
 end
 
@@ -4457,7 +3605,7 @@ local function LimpiarConexionesPersonaje()
 end
 
 local function SetupCharacter(newCharacter)
-	FlyAnim.Descargar()
+	estadosPrevios = {}
 	LimpiarConexionesPersonaje()
 	DestruirFuerzas()
 	FX.Cancelar()
@@ -4476,29 +3624,6 @@ local function SetupCharacter(newCharacter)
 		animImpacto = LoadAnim("rbxassetid://127236244922151", Enum.AnimationPriority.Action4, false)
 		animDespertar = LoadAnim("rbxassetid://83644153292302", Enum.AnimationPriority.Action4, false)
 
-		animDashAtras = LoadAnim(IDS_MEGA.dash_atras, Enum.AnimationPriority.Action4, false)
-		animDashDer = LoadAnim(IDS_MEGA.dash_der, Enum.AnimationPriority.Action4, false)
-
-		FlyAnim.Cargar()
-
-		task.spawn(function()
-			local lista = {}
-
-			for _, id in ipairs({ IDS_MEGA.dash_atras, IDS_MEGA.dash_der }) do
-				local a = Instance.new("Animation")
-				a.AnimationId = id
-				table.insert(lista, a)
-			end
-
-			pcall(function()
-				game:GetService("ContentProvider"):PreloadAsync(lista)
-			end)
-
-			for _, a in ipairs(lista) do
-				a:Destroy()
-			end
-		end)
-
 	end
 
 	mega.activo = false
@@ -4509,8 +3634,6 @@ local function SetupCharacter(newCharacter)
 	isFloating = false
 	isSlamming = false
 	isHoldingSpace = false
-	holdTimer = 0
-	tSuelo = 0
 	estabaSuspendido = false
 	tokenAterrizaje += 1
 	seguimiento.enAire = false
@@ -4541,111 +3664,105 @@ local paramsSuelo = RaycastParams.new()
 paramsSuelo.FilterType = Enum.RaycastFilterType.Exclude
 paramsSuelo.RespectCanCollide = true
 
-local function EstaEnElSuelo()
-	if not humanoid or not rootPart then return false end
-
-	if rootPart.AssemblyLinearVelocity.Y > 6 then return false end
-
-	local alcance = math.max(humanoid.HipHeight + rootPart.Size.Y / 2, 3) + 0.6
-
-	return workspace:Raycast(
-		rootPart.Position,
-		Vector3.new(0, -alcance, 0),
-		ParamsPersonaje()
-	) ~= nil
-end
-
-local function ObtenerTiempoRequerido()
-	local ahora = tick()
-
-	if ahora - lastDamageTime <= 3 then
-		return TIEMPO_ACTIVAR_HERIDO
-	elseif ahora - lastSlamEndTime <= 1.5 then
-		return TIEMPO_ACTIVAR_TRAS_SLAM
-	end
-
-	return TIEMPO_ACTIVAR
-end
-
 local function ActivarAntigravedad()
+	if isFloating or not (rootPart and humanoid) then return end
+
 	isFloating = true
-	FlyAnim.Reiniciar()
-	tSuelo = 0
 	holdAereo.activo = false
 
 	local herido = tick() - lastDamageTime <= 3
-
-	FX.Liberar()
-
-	if herido then
-		if animDespertar then
-			animDespertar:Play(0.1)
-		end
-
-		task.delay(0.73, function()
-			if _isActive
-				and isFloating
-				and animDespertar
-				and animDespertar.IsPlaying then
-
-				animDespertar:Stop(0.3)
-
-				if animVuelo then
-					animVuelo:Play(0.3)
-				end
-			end
-		end)
-	else
-		if animVuelo then
-			animVuelo:Play(0.3)
-		end
-	end
+	local enSuelo = humanoid.FloorMaterial ~= Enum.Material.Air
+	local velActual = rootPart.AssemblyLinearVelocity
+	local moveDir = humanoid.MoveDirection
+	local vSalto
+	local animActiva
+	local duracionAnim
 
 	humanoid:ChangeState(Enum.HumanoidStateType.Freefall)
-
-	local moveDir = humanoid.MoveDirection
-
 	EncenderFuerzas()
 
-	local vDespegue = IniciarAscenso(ALTURA_DESPEGUE, TIEMPO_ASCENSO_DESPEGUE)
+	if enSuelo then
+		FX.Liberar()
 
-	rootPart.AssemblyLinearVelocity = Vector3.new(
-		moveDir.X * IMPULSO_EXPLOSIVO_XZ,
-		vDespegue,
-		moveDir.Z * IMPULSO_EXPLOSIVO_XZ
-	)
+		vSalto = IniciarAscenso(ALTURA_DESPEGUE, TIEMPO_ASCENSO_DESPEGUE)
+		animActiva = (herido and animDespertar) or animVuelo
+		duracionAnim = herido and 0.73 or (TIEMPO_ASCENSO_DESPEGUE + 0.2)
+
+		rootPart.AssemblyLinearVelocity = Vector3.new(
+			moveDir.X * IMPULSO_EXPLOSIVO_XZ,
+			vSalto,
+			moveDir.Z * IMPULSO_EXPLOSIVO_XZ
+		)
+	else
+		vSalto = IniciarAscenso(ALTURA_SALTO_AEREO, TIEMPO_SALTO_AEREO)
+		animActiva = animReSalto
+		duracionAnim = TIEMPO_SALTO_AEREO + 0.25
+
+		local xz = Vector3.new(velActual.X, 0, velActual.Z)
+
+		if moveDir.Magnitude > 0.05 then
+			xz = moveDir * IMPULSO_EXPLOSIVO_XZ
+		end
+
+		rootPart.AssemblyLinearVelocity = Vector3.new(xz.X, vSalto, xz.Z)
+
+		FX.RafagaAbajo(vSalto - velActual.Y)
+	end
+
+	if animActiva then
+		animActiva:Play(0.1)
+
+		if animActiva == animReSalto then
+			animActiva:AdjustSpeed(2.5)
+		end
+
+		task.delay(duracionAnim, function()
+			if animActiva.IsPlaying then
+				animActiva:Stop(0.3)
+			end
+		end)
+	end
 end
 
-local function MegaSaltoAereo()
-	if not (rootPart and humanoid and isFloating) then return end
+local function DesactivarVuelo()
+	if not isFloating then return end
 
-	holdAereo.hecho = true
+	isFloating = false
 
-	local moveDir = humanoid.MoveDirection
-	local velActual = rootPart.AssemblyLinearVelocity
-	local vMega = IniciarAscenso(ALTURA_MEGA_AEREO, TIEMPO_ASCENSO_MEGA_AEREO)
-	local deltaV = vMega - velActual.Y
-
-	if animReSalto then
-		animReSalto:Play(0.1)
-		animReSalto:AdjustSpeed(2.5)
+	if mega.agarre then
+		SoltarAgarre()
 	end
 
-	EncenderFuerzas()
-
-	local xz = Vector3.new(velActual.X, 0, velActual.Z)
-
-	if moveDir.Magnitude > 0.05 then
-		xz = moveDir * IMPULSO_EXPLOSIVO_XZ
+	if mega.activo then
+		TerminarMega()
 	end
 
-	rootPart.AssemblyLinearVelocity = Vector3.new(xz.X, vMega, xz.Z)
+	ApagarFuerzas()
+	FX.Cancelar()
+	DetenerAnimacionesCustom(0.2)
 
-	FX.RafagaAbajo(deltaV)
+	if humanoid and humanoid.Health > 0 then
+		pcall(function()
+			humanoid:ChangeState(Enum.HumanoidStateType.Freefall)
+		end)
+	end
+end
 
-	if MEGA_AEREO_REPETIBLE then
-		holdAereo.t = 0
-		holdAereo.hecho = false
+local function AlternarVuelo()
+	if isSlamming or not (rootPart and humanoid) or humanoid.Health <= 0 then return end
+
+	if isFloating then
+		AplastarContraElSuelo()
+
+		if isFloating and not isSlamming then
+			DesactivarVuelo()
+		end
+	else
+		if EstaSuspendido() then
+			CancelarSuspension()
+		end
+
+		ActivarAntigravedad()
 	end
 end
 
@@ -4673,7 +3790,7 @@ function M.Start(Keys)
 		IsFloating = function()
 			return isFloating
 		end,
-		-- Propulsando de verdad (volando y sin suspension): 4D Mode lo usa para que el clon copie el vuelo
+
 		IsDriving = function()
 			return (isFloating and not EstaSuspendido()) or mega.activo or mega.agarre ~= nil
 		end,
@@ -4721,48 +3838,13 @@ function M.Start(Keys)
 	local inputBeganConn = UserInputService.InputBegan:Connect(function(input, gameProcessed)
 		if gameProcessed or not humanoid or not rootPart then return end
 
-		if input.KeyCode == Enum.KeyCode.Space then
+		local kc = input.KeyCode
+
+		if kc == Enum.KeyCode.Space then
 			isHoldingSpace = true
-
-			local suspendido = EstaSuspendido()
-
-			if isFloating or suspendido then
-
-				if suspendido then
-					CancelarSuspension()
-				end
-
-				if animReSalto then
-					animReSalto:Play(0.1)
-					animReSalto:AdjustSpeed(2)
-				end
-
-				local velActual = rootPart.AssemblyLinearVelocity
-				local vSalto = IniciarAscenso(ALTURA_SALTO_AEREO, TIEMPO_SALTO_AEREO)
-				local deltaV = vSalto - velActual.Y
-
-				holdAereo.activo = true
-				holdAereo.t = 0
-				holdAereo.hecho = false
-
-				isFloating = true
-				EncenderFuerzas()
-
-				rootPart.AssemblyLinearVelocity = Vector3.new(
-					velActual.X,
-					vSalto,
-					velActual.Z
-				)
-
-				FX.RafagaAbajo(deltaV)
-			end
-
-		elseif input.KeyCode == Enum.KeyCode.LeftControl
-			or input.KeyCode == Enum.KeyCode.RightControl then
-
-			AplastarContraElSuelo()
-
-		elseif input.KeyCode == TECLA_DASH then
+		elseif kc == TECLA_VUELO then
+			AlternarVuelo()
+		elseif kc == TECLA_DASH then
 			if not EstaSuspendido() then
 				IniciarDash(TipoDashPorTeclas())
 			end
@@ -4774,7 +3856,6 @@ function M.Start(Keys)
 	local inputEndedConn = UserInputService.InputEnded:Connect(function(input)
 		if input.KeyCode == Enum.KeyCode.Space then
 			isHoldingSpace = false
-			holdAereo.activo = false
 		end
 	end)
 
@@ -4789,11 +3870,7 @@ function M.Start(Keys)
 			MegaPaso(dt)
 		end
 
-		if not _isActive
-			or isSlamming
-			or not humanoid
-			or not rootPart
-			or not humanoid.Parent then
+		if not _isActive or isSlamming or not humanoid or not rootPart or not humanoid.Parent then
 			return
 		end
 
@@ -4805,91 +3882,14 @@ function M.Start(Keys)
 			if suspendido then
 				ApagarFuerzas()
 				FX.Cancelar()
-
-				if animVuelo and animVuelo.IsPlaying then
-					animVuelo:Stop(0.2)
-				end
-
-				FlyAnim.DetenerTodo(0.2)
 			elseif isFloating then
-
 				EncenderFuerzas()
-
-				if animVuelo then
-					animVuelo:Play(0.2)
-				end
 			end
 		end
 
-		if suspendido then
-			if not isHoldingSpace then
-				holdTimer = 0
-			end
-
-			return
-		end
+		if suspendido then return end
 
 		if isFloating then
-			if not mega.agarre and not mega.activo and tick() >= dash.sinSuelo and EstaEnElSuelo() then
-				tSuelo += dt
-
-				if tSuelo > 0.08 then
-					tSuelo = 0
-					isFloating = false
-					ApagarFuerzas()
-					DetenerAnimacionesCustom(0.3)
-				end
-			else
-				tSuelo = 0
-			end
-		end
-
-		if isHoldingSpace then
-			if not isFloating then
-				holdTimer += dt
-
-				local requerido = ObtenerTiempoRequerido()
-
-				if holdTimer > requerido then
-					ActivarAntigravedad()
-				else
-
-					local inicio = math.min(
-						math.max(requerido * INICIO_VISUAL_FRACCION, INICIO_VISUAL_MIN),
-						requerido * 0.8
-					)
-
-					if holdTimer > inicio then
-						FX.Cargar(((holdTimer - inicio) / (requerido - inicio)) ^ 1.6)
-					end
-				end
-			end
-		elseif not isFloating then
-			holdTimer = 0
-			FX.Cancelar()
-		end
-
-		if isFloating and holdAereo.activo and isHoldingSpace and not holdAereo.hecho then
-			holdAereo.t += dt
-
-			if holdAereo.t >= TIEMPO_MEGA_AEREO then
-				MegaSaltoAereo()
-			else
-				local inicioAereo = math.min(
-					math.max(TIEMPO_MEGA_AEREO * INICIO_VISUAL_FRACCION, INICIO_VISUAL_MIN),
-					TIEMPO_MEGA_AEREO * 0.8
-				)
-
-				if holdAereo.t > inicioAereo then
-					FX.Cargar(((holdAereo.t - inicioAereo) / (TIEMPO_MEGA_AEREO - inicioAereo)) ^ 1.6)
-				end
-			end
-		elseif isFloating then
-			FX.Cancelar()
-		end
-
-		if isFloating then
-			FlyAnim.Actualizar(dt)
 			ActualizarFuerzas()
 		end
 	end)
@@ -4916,6 +3916,7 @@ function M.Stop()
 	dash.fin = 0
 
 	DetenerAnimacionesCustom(0)
+	RestaurarEstadosSuelo()
 	DestruirFuerzas()
 	FX.Destruir()
 	tokenAterrizaje += 1
@@ -4924,7 +3925,6 @@ function M.Stop()
 	isHoldingSpace = false
 	isFloating = false
 	isSlamming = false
-	holdTimer = 0
 	estabaSuspendido = false
 
 	if rootPart and character and character.Parent then
