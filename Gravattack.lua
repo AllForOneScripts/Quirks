@@ -178,10 +178,36 @@ local GH = {
 	ACEL_INERCIA_DASH = 10,
 	INERCIA_DASH = 2.2,
 	INERCIA_ARRASTRE = 1.7,
+	VEL_SUBIR = 220,                  -- velocidad vertical al mantener Space (studs/s)
+	VEL_BAJAR = 300,                  -- velocidad vertical al mantener Ctrl (studs/s)
+	AIM_PITCH_CURSOR = false,         -- false: el pitch sale de la camara (se puede subir/bajar sin shiftlock)
+	GYRO_P = 600000,
+	GYRO_D = 2500,
+	GYRO_MAX_TORQUE = 1000000,
+	GIRO_RATE = 60,
+	GIRO_MAX = 40,
+	gyro = nil,
+	gyroYaw = nil,
+	autoRotatePrev = false,
+	aimSuave = nil,
 	holdTimer = 0,
 	tSuelo = 0,
 	lastSlamEndTime = 0,
 	slamPrev = false,
+
+	-- v10: movimiento y activacion estilo Fly + suavidad entre animaciones
+	MOVIMIENTO_FLY = true,            -- true: arriba/abajo/WASD/frenado igual que Fly. false: movimiento anterior de Gravattack
+	FLY_ACEL = { normal = 90, turbo = 70 },  -- suavizado exponencial de la velocidad (ACCEL_RATE de Fly)
+	PARADA_INSTANTANEA = true,        -- al soltar las teclas frena en seco (INSTANT_STOP de Fly)
+	DESACTIVAR_APLASTA = false,       -- false: la tecla de vuelo apaga el vuelo directo (como Fly). true: aplasta el suelo
+	FRENO_SALIDA_FRAMES = 6,          -- frames frenando X/Z al apagar con la tecla (igual que disableFlight de Fly)
+	despegado = true,                 -- false solo tras activar con la tecla estando en el suelo (no aterriza solo hasta despegar)
+	FADE_ENTRADA = 0.25,              -- fundido al entrar en las poses de vuelo (s)
+	FADE_SALIDA = 0.3,                -- fundido al salir de las poses de vuelo (s)
+	FADE_AJENAS = 0.2,                -- fundido al apagar las animaciones del juego al empezar a volar (s)
+	FADE_FIN_ANIM = 0.15,             -- fundido al terminar una animacion no repetida (s)
+	FADE_DASH = 0.08,                 -- fundido de entrada de las animaciones de dash lateral/atras (s)
+	finAnim = setmetatable({}, { __mode = "k" }),
 }
 local isSlamming = false
 local lastDamageTime = 0
@@ -386,12 +412,13 @@ end
 -- Sistema de mouse portado de Fly (FlightController.getAimCFrame):
 -- la direccion de vuelo sale del rayo del cursor, no del centro de la camara.
 -- Con shift-lock (MouseBehavior = LockCenter) el cursor esta centrado y da lo mismo que la camara.
-function GH.DireccionMira(cam)
+function GH.MiraCruda(cam)
 	cam = cam or workspace.CurrentCamera
 
 	if not cam then return nil end
 
-	local dir = cam.CFrame.LookVector
+	local camLook = cam.CFrame.LookVector
+	local dir = camLook
 
 	if GH.AIM_MOUSE and UserInputService.MouseEnabled then
 		local ok, rd = pcall(function()
@@ -406,6 +433,16 @@ function GH.DireccionMira(cam)
 	end
 
 	local plano = math.sqrt(dir.X * dir.X + dir.Z * dir.Z)
+	local planoCam = math.sqrt(camLook.X * camLook.X + camLook.Z * camLook.Z)
+
+	-- sin shiftlock el cursor casi no puede inclinar la mira: el pitch se toma de la camara
+	if not GH.AIM_PITCH_CURSOR and plano > 0.0001 and planoCam > 0.0001 then
+		local cp = math.atan2(camLook.Y, planoCam)
+		local h = Vector3.new(dir.X, 0, dir.Z).Unit
+
+		dir = h * math.cos(cp) + Vector3.new(0, math.sin(cp), 0)
+		plano = math.sqrt(dir.X * dir.X + dir.Z * dir.Z)
+	end
 
 	if plano > 0.0001 then
 		local pitch = math.atan2(dir.Y, plano)
@@ -420,6 +457,27 @@ function GH.DireccionMira(cam)
 	end
 
 	return dir
+end
+
+-- se actualiza UNA vez por frame (RenderStepped) y todo lo demas lee el mismo valor: evita temblores en dash
+function GH.ActualizarMira(dt)
+	local raw = GH.MiraCruda()
+
+	if not raw then return end
+
+	if not GH.aimSuave then
+		GH.aimSuave = raw
+		return
+	end
+
+	local k = 1 - math.exp(-30 * math.clamp(dt, 1 / 240, 0.1))
+	local n = GH.aimSuave:Lerp(raw, k)
+
+	GH.aimSuave = n.Magnitude > 0.01 and n.Unit or raw
+end
+
+function GH.DireccionMira(cam)
+	return GH.aimSuave or GH.MiraCruda(cam)
 end
 
 local piesPartes = setmetatable({}, { __mode = "k" })
@@ -557,6 +615,18 @@ local AJUSTES = {
 			get = function() return GH.TIEMPO_MEGA_AEREO end, set = function(v) GH.TIEMPO_MEGA_AEREO = v end },
 	{ id = "ACEL_VERTICAL_FRENAR_SOSTENIENDO", nombre = "Freno de subida (Space mantenido)", tipo = "number", min = 0.5, max = 100,
 			get = function() return ACEL_VERTICAL_FRENAR_SOSTENIENDO end, set = function(v) ACEL_VERTICAL_FRENAR_SOSTENIENDO = v end },
+	{ id = "VEL_SUBIR", nombre = "Velocidad al subir con Space (studs/s)", tipo = "number", min = 20, max = 800,
+			get = function() return GH.VEL_SUBIR end, set = function(v) GH.VEL_SUBIR = v end },
+	{ id = "VEL_BAJAR", nombre = "Velocidad al bajar con Ctrl (studs/s)", tipo = "number", min = 20, max = 800,
+			get = function() return GH.VEL_BAJAR end, set = function(v) GH.VEL_BAJAR = v end },
+	{ id = "MOVIMIENTO_FLY", nombre = "Movimiento estilo Fly (subir, bajar y frenar igual que Fly)", tipo = "bool",
+			get = function() return GH.MOVIMIENTO_FLY end, set = function(v) GH.MOVIMIENTO_FLY = v end },
+	{ id = "PARADA_INSTANTANEA", nombre = "Frenar en seco al soltar las teclas (como Fly)", tipo = "bool",
+			get = function() return GH.PARADA_INSTANTANEA end, set = function(v) GH.PARADA_INSTANTANEA = v end },
+	{ id = "DESACTIVAR_APLASTA", nombre = "La tecla de vuelo aplasta el suelo al apagar (si no, apaga directo como Fly)", tipo = "bool",
+			get = function() return GH.DESACTIVAR_APLASTA end, set = function(v) GH.DESACTIVAR_APLASTA = v end },
+	{ id = "AIM_PITCH_CURSOR", nombre = "Inclinar la mira con el cursor (no con la camara)", tipo = "bool",
+			get = function() return GH.AIM_PITCH_CURSOR end, set = function(v) GH.AIM_PITCH_CURSOR = v end },
 	{ id = "AIM_MOUSE", nombre = "Apuntar con el mouse (como Fly)", tipo = "bool",
 			get = function() return GH.AIM_MOUSE end, set = function(v) GH.AIM_MOUSE = v end },
 	{ id = "AIM_PITCH_MAX", nombre = "Inclinacion maxima del apuntado (grados)", tipo = "number", min = 10, max = 89,
@@ -600,7 +670,84 @@ local function DetenerAnimacionesCustom(fadeTime)
 	Pose.Apagar(fadeTime)
 end
 
+-- v10: una animacion no repetida, al terminar, corta de golpe. Esto la funde en sus ultimos
+-- instantes (tiene en cuenta la velocidad de reproduccion) para que no haya salto visual.
+function GH.SuavizarFinal(track, fade)
+	if not track then return end
+
+	local okLoop, repite = pcall(function()
+		return track.Looped
+	end)
+
+	if not okLoop or repite then return end
+
+	fade = fade or GH.FADE_FIN_ANIM
+
+	local token = (GH.finAnim[track] or 0) + 1
+
+	GH.finAnim[track] = token
+
+	task.spawn(function()
+		local limite = tick() + 12
+
+		while GH.finAnim[track] == token and tick() < limite do
+			local ok, seguir = pcall(function()
+				if not track.IsPlaying then return false end
+
+				local largo = track.Length
+				local vel = math.abs(track.Speed)
+
+				if largo > 0 and vel > 0.05 then
+					local restante = (largo - track.TimePosition) / vel
+
+					if restante <= fade then
+						track:Stop(fade)
+
+						return false
+					end
+				end
+
+				return true
+			end)
+
+			if not ok or not seguir then return end
+
+			task.wait()
+		end
+	end)
+end
+
+function GH.GiroApagar()
+	if GH.gyro then
+		pcall(function()
+			GH.gyro.MaxTorque = Vector3.zero
+		end)
+	end
+
+	GH.gyroYaw = nil
+
+	if GH.autoRotatePrev then
+		GH.autoRotatePrev = false
+
+		if humanoid and humanoid.Parent then
+			pcall(function()
+				humanoid.AutoRotate = true
+			end)
+		end
+	end
+end
+
 local function DestruirFuerzas()
+	GH.GiroApagar()
+
+	if GH.gyro then
+		pcall(function()
+			GH.gyro:Destroy()
+		end)
+
+		GH.gyro = nil
+	end
+
 	if antiGravedad then antiGravedad:Destroy() end
 	if fuerzaVel then fuerzaVel:Destroy() end
 	if fuerzaAttach then fuerzaAttach:Destroy() end
@@ -634,6 +781,17 @@ local function CrearFuerzas()
 	fuerzaVel.VectorVelocity = Vector3.zero
 	fuerzaVel.Enabled = false
 	fuerzaVel.Parent = rootPart
+
+	local g = Instance.new("BodyGyro")
+
+	g.Name = "AFO_GravGyro"
+	g.P = GH.GYRO_P
+	g.D = GH.GYRO_D
+	g.MaxTorque = Vector3.zero
+	g.CFrame = rootPart.CFrame
+	g.Parent = rootPart
+
+	GH.gyro = g
 end
 
 local estadosVuelo = {
@@ -670,6 +828,9 @@ local function RestaurarEstadosSuelo()
 end
 
 local function ApagarFuerzas()
+	RestaurarEstadosSuelo()
+	GH.GiroApagar()
+
 	if antiGravedad then
 		antiGravedad.Enabled = false
 		antiGravedad.Force = Vector3.zero
@@ -682,10 +843,72 @@ local function ApagarFuerzas()
 end
 
 local function EncenderFuerzas()
+	BloquearEstadosSuelo()
 	if not fuerzaVel or not antiGravedad then return end
 
 	antiGravedad.Enabled = true
 	fuerzaVel.Enabled = true
+end
+
+function GH.ActualizarGiro(dt)
+	local g = GH.gyro
+
+	if not (g and g.Parent == rootPart and humanoid and rootPart) then return end
+
+	if humanoid.AutoRotate then
+		GH.autoRotatePrev = true
+
+		pcall(function()
+			humanoid.AutoRotate = false
+		end)
+	end
+
+	local T = GH.GYRO_MAX_TORQUE
+
+	g.P = GH.GYRO_P
+	g.D = GH.GYRO_D
+	g.MaxTorque = Vector3.new(T, T, T)
+
+	local dir
+	local rapido = false
+
+	if mega.agarre then
+		dir = mega.agarre.vel
+		rapido = true
+	elseif tick() < dash.fin then
+		dir = dash.dir
+		rapido = true
+	else
+		dir = GH.DireccionMira()
+	end
+
+	if not (dir and EsFinito(dir)) then return end
+
+	local rl = rootPart.CFrame.LookVector
+
+	if not GH.gyroYaw then
+		GH.gyroYaw = math.atan2(-rl.X, -rl.Z)
+	end
+
+	local cur = GH.gyroYaw
+
+	if math.sqrt(dir.X * dir.X + dir.Z * dir.Z) > 0.05 then
+		local ty = math.atan2(-dir.X, -dir.Z)
+		local diff = (ty - cur + math.pi) % (2 * math.pi) - math.pi
+		local rate = rapido and (GH.GIRO_RATE * 0.67) or GH.GIRO_RATE
+		local maxR = rapido and (GH.GIRO_MAX * 0.65) or GH.GIRO_MAX
+		local d = math.clamp(dt, 1 / 240, 0.1)
+		local k = 1 - math.exp(-rate * d)
+		local lim = maxR * d
+
+		cur = cur + math.clamp(diff * k, -lim, lim)
+	end
+
+	GH.gyroYaw = cur
+
+	if cur == cur then
+		g.CFrame = CFrame.new(rootPart.Position) * CFrame.Angles(0, cur, 0)
+	end
 end
 
 local function ActualizarFuerzas()
@@ -788,71 +1011,126 @@ local function ActualizarFuerzas()
 	local s = conInput and moveDir:Dot(derecha) or 0
 
 	vuelo.f, vuelo.s = f, s
-	local deseo = adelante * (f * (f < 0 and FACTOR_ATRAS or 1)) + derecha * (s * FACTOR_LATERAL)
 
-	vuelo.wish = vuelo.wish:Lerp(deseo, 1 - math.exp(-dt * SUAVIZADO_ENTRADA))
-
-	local wish = vuelo.wish
-	local hayEntrada = conInput and wish.Magnitude > 0.02
-	local vObj = Vector3.zero
-
-	if hayEntrada then
-		vObj = wish * VELOCIDAD_VUELO * mult
-
-		local ty = vObj.Y
-
-		if ty > 0 then
-			ty = math.min(ty * FACTOR_SUBIDA, VELOCIDAD_ASCENSO_MAX * mult)
-		else
-			ty = math.max(ty * FACTOR_PICADA, -VELOCIDAD_PICADA_MAX * mult)
-		end
-
-		vObj = Vector3.new(vObj.X, ty, vObj.Z)
-	end
+	local subir = not escribiendo and UserInputService:IsKeyDown(Enum.KeyCode.Space)
+	local bajar = not escribiendo
+		and (UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) or UserInputService:IsKeyDown(Enum.KeyCode.RightControl))
+	local vert = (subir and 1 or 0) - (bajar and 1 or 0)
 
 	local vel = velActual
 	local rap = vel.Magnitude
-	local nuevaVel
-	local aUsada
+	local hayEntrada, nuevaVel, aUsada
+	local vObj = Vector3.zero
 
-	if hayEntrada then
-		vuelo.rampa = math.min(1, vuelo.rampa + dt / RAMPA_ARRANQUE)
+	if GH.MOVIMIENTO_FLY then
+		-- v10: movimiento igual que el de Fly. W/A/S/D + Space (+Y) + Ctrl (-Y) forman UN solo
+		-- vector de deseo normalizado; la velocidad lo sigue con suavizado exponencial (FLY_ACEL)
+		-- y al soltar todo se frena en seco (PARADA_INSTANTANEA). Los impulsos (dash, agarre,
+		-- ascenso de Space) se aplican aparte, mas abajo, igual que antes.
+		local mov = adelante * f + derecha * s + Vector3.new(0, vert, 0)
+		local tasa = boost and GH.FLY_ACEL.turbo or GH.FLY_ACEL.normal
+		local suavizado = 1 - math.exp(-tasa * dt)
 
-		local rapObj = vObj.Magnitude
-		local alineado = (rap > 1 and rapObj > 1) and vel.Unit:Dot(vObj.Unit) or 1
-		local a
+		hayEntrada = mov.Magnitude > 0.01
 
-		if rap > rapObj + 1 and alineado > 0.5 then
-			a = ACEL_EXCESO_VELOCIDAD
-		else
-			local extraV = 1 + ACEL_VERTICAL_EXTRA * math.abs(vObj.Y) / math.max(rapObj, 1)
+		if hayEntrada then
+			local u = mov.Unit
+			local vertical = u.Y > 0 and GH.VEL_SUBIR or GH.VEL_BAJAR
+			local rapidez = VELOCIDAD_VUELO + (vertical - VELOCIDAD_VUELO) * math.abs(u.Y)
 
-			a = ACEL_HORIZONTAL * extraV * (1 + GIRO_BOOST_VUELO * (1 - alineado) / 2) * (0.55 + 0.45 * vuelo.rampa)
-		end
+			vObj = u * (rapidez * mult)
 
-		a = a * (boost and 1.3 or 1)
-		nuevaVel = AcercarVector(vel, vObj, a * dt)
-		aUsada = a
-	else
-		vuelo.rampa = math.max(0, vuelo.rampa - dt / 0.1)
+			local alineado = rap > 1 and vel.Unit:Dot(vObj.Unit) or 1
 
-		if ahora < dash.inerciaFin then
+			if rap > vObj.Magnitude + 1 and alineado > 0.5 then
+				-- venia mas rapido (tras un impulso): se recorta suave, sin frenazo
+				nuevaVel = AcercarVector(vel, vObj, ACEL_EXCESO_VELOCIDAD * dt)
+				aUsada = ACEL_EXCESO_VELOCIDAD
+			else
+				nuevaVel = vel:Lerp(vObj, suavizado)
+			end
+		elseif ahora < dash.inerciaFin then
 			local aI = GH.ACEL_INERCIA_DASH + rap * GH.INERCIA_ARRASTRE
 
 			nuevaVel = AcercarVector(vel, Vector3.zero, aI * dt)
 			aUsada = aI
 		else
-			local velH = Vector3.new(vel.X, 0, vel.Z)
-			local aH = ACEL_FRENADO + velH.Magnitude * FRENADO_ARRASTRE
-			local baseV = isHoldingSpace and ACEL_VERTICAL_FRENAR_SOSTENIENDO or ACEL_VERTICAL_FRENAR_SUELTO
-			local aV = baseV + math.abs(vel.Y) * FRENADO_ARRASTRE
 			local objY = isHoldingSpace and VELOCIDAD_SUSTENTACION or VELOCIDAD_CAIDA_PLANEO
-			local nh = AcercarVector(velH, Vector3.zero, aH * dt)
-			local dy = objY - vel.Y
-			local ny = math.abs(dy) <= aV * dt and objY or vel.Y + math.sign(dy) * aV * dt
+			local objetivo = Vector3.new(0, objY, 0)
 
-			nuevaVel = Vector3.new(nh.X, ny, nh.Z)
-			aUsada = math.max(aH, aV)
+			nuevaVel = GH.PARADA_INSTANTANEA and objetivo or vel:Lerp(objetivo, suavizado)
+		end
+
+		aUsada = aUsada or math.clamp((nuevaVel - vel).Magnitude / dt * 1.25, ACEL_HORIZONTAL, ACEL_DASH)
+	else
+		local deseo = adelante * (f * (f < 0 and FACTOR_ATRAS or 1)) + derecha * (s * FACTOR_LATERAL)
+
+		vuelo.wish = vuelo.wish:Lerp(deseo, 1 - math.exp(-dt * SUAVIZADO_ENTRADA))
+
+		local wish = vuelo.wish
+		hayEntrada = (conInput and wish.Magnitude > 0.02) or vert ~= 0
+		vObj = Vector3.zero
+
+		if hayEntrada then
+			vObj = wish * VELOCIDAD_VUELO * mult
+
+			local ty = vObj.Y
+
+			if ty > 0 then
+				ty = math.min(ty * FACTOR_SUBIDA, VELOCIDAD_ASCENSO_MAX * mult)
+			else
+				ty = math.max(ty * FACTOR_PICADA, -VELOCIDAD_PICADA_MAX * mult)
+			end
+
+			vObj = Vector3.new(vObj.X, ty, vObj.Z)
+		end
+
+		if vert ~= 0 then
+			local vy = vert > 0 and GH.VEL_SUBIR or -GH.VEL_BAJAR
+			local tope = (vert > 0 and GH.VEL_SUBIR or GH.VEL_BAJAR) * mult * 1.2
+
+			vObj = Vector3.new(vObj.X, math.clamp(vObj.Y + vy * mult, -tope, tope), vObj.Z)
+		end
+
+		if hayEntrada then
+			vuelo.rampa = math.min(1, vuelo.rampa + dt / RAMPA_ARRANQUE)
+
+			local rapObj = vObj.Magnitude
+			local alineado = (rap > 1 and rapObj > 1) and vel.Unit:Dot(vObj.Unit) or 1
+			local a
+
+			if rap > rapObj + 1 and alineado > 0.5 then
+				a = ACEL_EXCESO_VELOCIDAD
+			else
+				local extraV = 1 + ACEL_VERTICAL_EXTRA * math.abs(vObj.Y) / math.max(rapObj, 1)
+
+				a = ACEL_HORIZONTAL * extraV * (1 + GIRO_BOOST_VUELO * (1 - alineado) / 2) * (0.55 + 0.45 * vuelo.rampa)
+			end
+
+			a = a * (boost and 1.3 or 1)
+			nuevaVel = AcercarVector(vel, vObj, a * dt)
+			aUsada = a
+		else
+			vuelo.rampa = math.max(0, vuelo.rampa - dt / 0.1)
+
+			if ahora < dash.inerciaFin then
+				local aI = GH.ACEL_INERCIA_DASH + rap * GH.INERCIA_ARRASTRE
+
+				nuevaVel = AcercarVector(vel, Vector3.zero, aI * dt)
+				aUsada = aI
+			else
+				local velH = Vector3.new(vel.X, 0, vel.Z)
+				local aH = ACEL_FRENADO + velH.Magnitude * FRENADO_ARRASTRE
+				local baseV = isHoldingSpace and ACEL_VERTICAL_FRENAR_SOSTENIENDO or ACEL_VERTICAL_FRENAR_SUELTO
+				local aV = baseV + math.abs(vel.Y) * FRENADO_ARRASTRE
+				local objY = isHoldingSpace and VELOCIDAD_SUSTENTACION or VELOCIDAD_CAIDA_PLANEO
+				local nh = AcercarVector(velH, Vector3.zero, aH * dt)
+				local dy = objY - vel.Y
+				local ny = math.abs(dy) <= aV * dt and objY or vel.Y + math.sign(dy) * aV * dt
+
+				nuevaVel = Vector3.new(nh.X, ny, nh.Z)
+				aUsada = math.max(aH, aV)
+			end
 		end
 	end
 
@@ -2085,7 +2363,7 @@ local POSE_N = {
 	COMPENSACION_ALTURA = 1.5,
 	PARADA_ESTATICA = 0.01,
 	TIEMPO_QUIETO = 1.2,
-	TIEMPO_TRANSICION = 0.10,
+	TIEMPO_TRANSICION = 0.15,
 	INICIO_A = 0.40,
 	INICIO_D = 0.85,
 	PESO_LATERAL = 0.40,
@@ -2096,9 +2374,9 @@ local POSE_N = {
 	VEL_ATRAS_NORMAL = 0.14,
 	VEL_ATRAS_RAPIDO = 0.24,
 	LATERAL_LERP_VEL = 0.18,
-	TRANSICION_FLUIDA = 0.10,
+	TRANSICION_FLUIDA = 0.15,
 	ESPACIO_TIEMPO_CAMBIO = 2,
-	ESPACIO_FADE_OUT = 0.1,
+	ESPACIO_FADE_OUT = 0.15,
 }
 
 local POSE_T = {
@@ -2490,21 +2768,21 @@ local function PEspacioPaso(subiendo)
 		if not P.espacio then
 			P.espacio = { t0 = ahora, sec = false, posPend = false }
 
-			PParar(T.mf, 0.1)
-			PParar(T.bra, 0.05)
-			PQuitarAtras(0.1)
-			PQuitarLateral(0.1)
+			PParar(T.mf, C.TRANSICION_FLUIDA)
+			PParar(T.bra, 0.08)
+			PQuitarAtras(C.TRANSICION_FLUIDA)
+			PQuitarLateral(C.TRANSICION_FLUIDA)
 
 			P.brazosOn = false
 			P.quieto = 0
 
-			PJugar(T.ep, PFade(0.1), 1, 1)
+			PJugar(T.ep, PFade(C.TRANSICION_FLUIDA), 1, 1)
 		elseif not P.espacio.sec and ahora - P.espacio.t0 >= C.ESPACIO_TIEMPO_CAMBIO then
 			P.espacio.sec = true
 			PParar(T.ep, C.ESPACIO_FADE_OUT)
 
 			if T.es then
-				PJugar(T.es, 0.1, 1, 0)
+				PJugar(T.es, C.TRANSICION_FLUIDA, 1, 0)
 				P.espacio.posPend = true
 			end
 		end
@@ -2615,7 +2893,7 @@ local function PTurboPaso()
 			tp.TimePosition = POSE_T.FRAME_CONGELADO
 		end)
 	else
-		PJugar(tp, 0.1, 1, 0)
+		PJugar(tp, 0.18, 1, 0)
 	end
 end
 
@@ -2650,12 +2928,12 @@ local function PCambiarModo(nuevo)
 			PMarcarFundido(0.25)
 		end
 	elseif nuevo == "turbo" then
-		PPararNormal(PFade(0.12))
+		PPararNormal(PFade(0.18))
 		PParar(T.mp, 0.2)
 		PParar(T.mbase, 0.2)
-		PJugar(T.tp, PFade(0.1), 1, 0)
+		PJugar(T.tp, PFade(0.18), 1, 0)
 	else
-		PPararNormal(PFade(0.12))
+		PPararNormal(PFade(0.18))
 		PParar(T.tp, 0.2)
 		PJugar(T.mp, PFade(0.2), 1, 0.1)
 		PJugar(T.mbase, PFade(0.2), 1, 0.1)
@@ -2831,7 +3109,7 @@ function Pose.Entrar()
 	end
 
 	if animator then
-		PApagarAjenas(0.1)
+		PApagarAjenas(GH.FADE_AJENAS)
 
 		if P.conAjenas then
 			P.conAjenas:Disconnect()
@@ -2841,11 +3119,14 @@ function Pose.Entrar()
 		P.conAjenas = animator.AnimationPlayed:Connect(function(t)
 			if P.activo and not PEsPropia(t) then
 				pcall(function()
-					t:Stop(0.05)
+					t:Stop(0.1)
 				end)
 			end
 		end)
 	end
+
+	-- v10: las poses de vuelo entran con fundido (sin salto desde la animacion de suelo / caida)
+	PMarcarFundido(GH.FADE_ENTRADA)
 end
 
 function Pose.Apagar(fade)
@@ -2960,7 +3241,7 @@ function Pose.DashAnim(tipo)
 	if not t then return end
 
 	if P.dashTrack and P.dashTrack ~= t then
-		PParar(P.dashTrack, 0.04)
+		PParar(P.dashTrack, GH.FADE_DASH)
 	end
 
 	if t.IsPlaying then
@@ -2969,16 +3250,18 @@ function Pose.DashAnim(tipo)
 		end)
 	end
 
-	PPararNormal(0.04)
-	PParar(T.tp, 0.04)
+	PPararNormal(GH.FADE_DASH)
+	PParar(T.tp, GH.FADE_DASH)
 
 	P.dashTrack = t
 	P.dashInicio = tick()
 	P.pausaDash = true
 
 	pcall(function()
-		t:Play(0.04, 1, POSE_DASH_VEL)
+		t:Play(GH.FADE_DASH, 1, POSE_DASH_VEL)
 	end)
+
+	GH.SuavizarFinal(t, GH.FADE_FIN_ANIM)
 end
 
 function Pose.Actualizar(dt)
@@ -3037,7 +3320,7 @@ function Pose.Actualizar(dt)
 	local kw, ks, ka, kd = false, false, false, false
 
 	if conInput and cam then
-		local r = (GH.DireccionMira(cam) or cam.CFrame.LookVector):Cross(Vector3.yAxis)
+		local r = cam.CFrame.RightVector
 		local derecha = Vector3.new(r.X, 0, r.Z)
 
 		if derecha.Magnitude > 0.01 then
@@ -3792,7 +4075,7 @@ local function AterrizajeEpico(char, altura, conAnimacion, velocidad)
 	tokenAterrizaje += 1
 	local miToken = tokenAterrizaje
 
-	DetenerAnimacionesCustom(0)
+	DetenerAnimacionesCustom(0.1)
 
 	local posicion = (raiz and Finito(raiz.Position)) and (PiesDe(raiz, hum) + Vector3.new(0, 0.05, 0))
 		or Vector3.new(0, 0, 0)
@@ -3816,7 +4099,7 @@ local function AterrizajeEpico(char, altura, conAnimacion, velocidad)
 	if ok and tocando then
 		for _, pista in ipairs(tocando) do
 			pcall(function()
-				pista:Stop(0)
+				pista:Stop(0.1)
 			end)
 		end
 	end
@@ -3851,8 +4134,8 @@ local function AterrizajeEpico(char, altura, conAnimacion, velocidad)
 	local pistaOverlay = CargarPista(ID_CAIDA_OVERLAY, Enum.AnimationPriority.Action4)
 
 	pcall(function()
-		pistaBase:Play(0.0, 1, 1)
-		pistaOverlay:Play(0.0, 1, 1)
+		pistaBase:Play(0.06, 1, 1)
+		pistaOverlay:Play(0.06, 1, 1)
 	end)
 
 	local inicio = tick()
@@ -4582,6 +4865,7 @@ local function PegarALaCabeza(objetivoRoot)
 
 	if animImpacto then
 		animImpacto:Play(0.1)
+		GH.SuavizarFinal(animImpacto)
 	end
 
 	local tiempo = 0
@@ -4775,6 +5059,7 @@ local function SetupCharacter(newCharacter)
 	isHoldingSpace = false
 	GH.holdTimer = 0
 	GH.tSuelo = 0
+	GH.despegado = true
 	estabaSuspendido = false
 	tokenAterrizaje += 1
 	seguimiento.enAire = false
@@ -4834,7 +5119,7 @@ function GH.TiempoRequerido()
 	return GH.TIEMPO_ACTIVAR
 end
 
-local function ActivarAntigravedad()
+local function ActivarAntigravedad(estilo)
 	if isFloating or not (rootPart and humanoid) then return end
 
 	isFloating = true
@@ -4842,6 +5127,23 @@ local function ActivarAntigravedad()
 	GH.holdTimer = 0
 	GH.tSuelo = 0
 	FX.Cancelar()
+
+	if estilo == "fly" then
+		-- v10: activacion igual que enableFlight de Fly: queda flotando donde esta, sin impulso de
+		-- despegue ni animacion de arranque (la pose de vuelo entra con fundido). Mantener Space
+		-- sigue usando el despegue de Gravattack (mas abajo).
+		GH.despegado = not GH.EstaEnElSuelo()
+		ascenso.dur = 0
+
+		FX.Liberar()
+		humanoid:ChangeState(Enum.HumanoidStateType.Freefall)
+		EncenderFuerzas()
+		Pose.Entrar()
+
+		return
+	end
+
+	GH.despegado = true
 
 	local herido = tick() - lastDamageTime <= 3
 	local moveDir = humanoid.MoveDirection
@@ -4863,16 +5165,18 @@ local function ActivarAntigravedad()
 
 	if animActiva then
 		animActiva:Play(0.1)
+		GH.SuavizarFinal(animActiva)
 		Pose.Activacion(animActiva, herido and 0.73 or (TIEMPO_ASCENSO_DESPEGUE + 0.2))
 	end
 end
 
-local function DesactivarVuelo()
+local function DesactivarVuelo(frenar)
 	if not isFloating then return end
 
 	isFloating = false
 	GH.holdTimer = 0
 	GH.tSuelo = 0
+	GH.despegado = true
 
 	if mega.agarre then
 		SoltarAgarre()
@@ -4884,11 +5188,34 @@ local function DesactivarVuelo()
 
 	ApagarFuerzas()
 	FX.Cancelar()
-	DetenerAnimacionesCustom(0.2)
+	DetenerAnimacionesCustom(GH.FADE_SALIDA)
 
 	if humanoid and humanoid.Health > 0 then
 		pcall(function()
 			humanoid:ChangeState(Enum.HumanoidStateType.Freefall)
+		end)
+	end
+
+	if frenar and rootPart then
+		-- v10: igual que disableFlight de Fly: unos frames frenando X/Z para no salir disparado
+		local raiz = rootPart
+		local frames = 0
+		local conexion
+
+		conexion = RunService.Heartbeat:Connect(function()
+			frames += 1
+
+			if isFloating or not _isActive or not raiz.Parent or frames > GH.FRENO_SALIDA_FRAMES then
+				conexion:Disconnect()
+
+				return
+			end
+
+			local v = raiz.AssemblyLinearVelocity
+
+			if EsFinito(v) then
+				raiz.AssemblyLinearVelocity = Vector3.new(0, v.Y, 0)
+			end
 		end)
 	end
 end
@@ -4897,17 +5224,22 @@ local function AlternarVuelo()
 	if isSlamming or not (rootPart and humanoid) or humanoid.Health <= 0 then return end
 
 	if isFloating then
-		AplastarContraElSuelo()
+		if GH.DESACTIVAR_APLASTA then
+			AplastarContraElSuelo()
 
-		if isFloating and not isSlamming then
-			DesactivarVuelo()
+			if isFloating and not isSlamming then
+				DesactivarVuelo(true)
+			end
+		else
+			-- v10: apagar directo, como Fly
+			DesactivarVuelo(true)
 		end
 	else
 		if EstaSuspendido() then
 			CancelarSuspension()
 		end
 
-		ActivarAntigravedad()
+		ActivarAntigravedad("fly")
 	end
 end
 
@@ -4924,6 +5256,7 @@ local function MegaSaltoAereo()
 	if animReSalto then
 		animReSalto:Play(0.1)
 		animReSalto:AdjustSpeed(2.5)
+		GH.SuavizarFinal(animReSalto)
 	end
 
 	EncenderFuerzas()
@@ -5033,6 +5366,7 @@ function M.Start(Keys)
 				if animReSalto then
 					animReSalto:Play(0.1)
 					animReSalto:AdjustSpeed(2)
+					GH.SuavizarFinal(animReSalto)
 				end
 
 				local velActual = rootPart.AssemblyLinearVelocity
@@ -5050,8 +5384,6 @@ function M.Start(Keys)
 
 				FX.RafagaAbajo(deltaV)
 			end
-		elseif kc == Enum.KeyCode.LeftControl or kc == Enum.KeyCode.RightControl then
-			AplastarContraElSuelo()
 		elseif kc == TECLA_VUELO then
 			AlternarVuelo()
 		elseif kc == TECLA_DASH then
@@ -5077,6 +5409,7 @@ function M.Start(Keys)
 	local renderConn = RunService.RenderStepped:Connect(function(dt)
 
 		FX.Render(dt)
+		GH.ActualizarMira(dt)
 
 		if GH.slamPrev and not isSlamming then
 			GH.lastSlamEndTime = tick()
@@ -5118,7 +5451,11 @@ function M.Start(Keys)
 
 		-- aterrizaje automatico: al tocar suelo el vuelo se apaga (se reactiva si sigues manteniendo Space)
 		if isFloating then
-			if not mega.agarre and not mega.activo and tick() >= dash.sinSuelo and GH.EstaEnElSuelo() then
+			if not GH.despegado and not GH.EstaEnElSuelo() then
+				GH.despegado = true
+			end
+
+			if GH.despegado and not mega.agarre and not mega.activo and tick() >= dash.sinSuelo and GH.EstaEnElSuelo() then
 				GH.tSuelo += dt
 
 				if GH.tSuelo > 0.08 then
@@ -5176,6 +5513,7 @@ function M.Start(Keys)
 
 		if isFloating then
 			ActualizarFuerzas()
+			GH.ActualizarGiro(dt)
 		end
 	end)
 
