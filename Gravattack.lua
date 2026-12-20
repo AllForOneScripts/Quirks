@@ -1,3 +1,5 @@
+-- Gravattack v11: dash con control lateral, el vuelo solo se apaga con la tecla de vuelo,
+-- mega turbo hacia arriba estilo Fly (mantener Space) y anti-tambaleo.
 local M = {}
 
 local Players = game:GetService("Players")
@@ -14,11 +16,6 @@ local ALTURA_DESPEGUE = 60
 local TIEMPO_ASCENSO_DESPEGUE = 0.45
 local ACEL_ASCENSO_BURST = 900
 local IMPULSO_EXPLOSIVO_XZ = 120
-
-local ALTURA_SALTO_AEREO = 28
-local TIEMPO_SALTO_AEREO = 0.35
-local ALTURA_MEGA_AEREO = 60
-local MEGA_AEREO_REPETIBLE = true
 
 local VELOCIDAD_VUELO = 92
 local PITCH_ZONA_MUERTA = 7
@@ -172,8 +169,17 @@ local GH = {
 	INICIO_VISUAL_MIN = 0.1,
 	AIM_MOUSE = true,                 -- apuntar con el cursor (sistema de mouse de Fly)
 	AIM_PITCH_MAX = 85,               -- inclinacion maxima del apuntado (grados)
-	TIEMPO_MEGA_AEREO = 0.4,
-	TIEMPO_ASCENSO_MEGA_AEREO = 0.5,
+	-- v11: mega turbo hacia arriba (como Fly): mantener Space con el vuelo activo
+		TIEMPO_MEGA_SUBIDA = 1.0,         -- segundos manteniendo Space para activar el mega turbo hacia arriba
+		VEL_MEGA_SUBIDA = 520,            -- velocidad vertical del mega turbo hacia arriba (studs/s)
+		PESO_MEGA_SUBIDA = 2,             -- peso del eje Y en el vector de deseo (Fly usa 2)
+		-- v11: control lateral durante el dash (studs/s extra con A/D respecto a la direccion del dash, 0 = apagado)
+		DASH_VEL_LATERAL = 80,
+		-- v11: false = el vuelo SOLO se apaga con la tecla de vuelo (no aterriza ni se apaga al chocar con el suelo)
+		AUTO_ATERRIZAR = false,
+		-- v11: aplica la fuerza de velocidad en el centro de masa y anula el balanceo (pitch/roll) del cuerpo
+		ANTI_TAMBALEO = true,
+		megaUp = { activo = false, t = 0 },
 	VELOCIDAD_SALIDA_DASH = 70,
 	ACEL_INERCIA_DASH = 10,
 	INERCIA_DASH = 2.2,
@@ -197,7 +203,7 @@ local GH = {
 
 	-- v10: movimiento y activacion estilo Fly + suavidad entre animaciones
 	MOVIMIENTO_FLY = true,            -- true: arriba/abajo/WASD/frenado igual que Fly. false: movimiento anterior de Gravattack
-	FLY_ACEL = { normal = 90, turbo = 70 },  -- suavizado exponencial de la velocidad (ACCEL_RATE de Fly)
+	FLY_ACEL = { normal = 90, turbo = 70, megaup = 70 },  -- suavizado exponencial de la velocidad (ACCEL_RATE de Fly)
 	PARADA_INSTANTANEA = true,        -- al soltar las teclas frena en seco (INSTANT_STOP de Fly)
 	DESACTIVAR_APLASTA = false,       -- false: la tecla de vuelo apaga el vuelo directo (como Fly). true: aplasta el suelo
 	FRENO_SALIDA_FRAMES = 6,          -- frames frenando X/Z al apagar con la tecla (igual que disableFlight de Fly)
@@ -573,12 +579,6 @@ end
 local AJUSTES = {
 	{ id = "ALTURA_DESPEGUE", nombre = "Altura del despegue (studs)", tipo = "number", min = 5, max = 400,
 		get = function() return ALTURA_DESPEGUE end, set = function(v) ALTURA_DESPEGUE = v end },
-	{ id = "ALTURA_SALTO_AEREO", nombre = "Altura salto aéreo (studs)", tipo = "number", min = 2, max = 200,
-		get = function() return ALTURA_SALTO_AEREO end, set = function(v) ALTURA_SALTO_AEREO = v end },
-	{ id = "ALTURA_MEGA_AEREO", nombre = "Altura mega salto aéreo (studs)", tipo = "number", min = 5, max = 400,
-		get = function() return ALTURA_MEGA_AEREO end, set = function(v) ALTURA_MEGA_AEREO = v end },
-	{ id = "MEGA_AEREO_REPETIBLE", nombre = "Encadenar mega saltos al mantener", tipo = "bool",
-		get = function() return MEGA_AEREO_REPETIBLE end, set = function(v) MEGA_AEREO_REPETIBLE = v end },
 	{ id = "VELOCIDAD_CAIDA_PLANEO", nombre = "Descenso al planear (negativo = baja)", tipo = "number", min = -60, max = 0,
 		get = function() return VELOCIDAD_CAIDA_PLANEO end, set = function(v) VELOCIDAD_CAIDA_PLANEO = v end },
 	{ id = "VELOCIDAD_SUSTENTACION", nombre = "Descenso con Space mantenido", tipo = "number", min = -20, max = 5,
@@ -611,8 +611,16 @@ local AJUSTES = {
 			get = function() return AGARRE_TOLERANCIA end, set = function(v) AGARRE_TOLERANCIA = v end },
 	{ id = "TIEMPO_ACTIVAR", nombre = "Mantener Space para activar (s)", tipo = "number", min = 0.1, max = 3,
 			get = function() return GH.TIEMPO_ACTIVAR end, set = function(v) GH.TIEMPO_ACTIVAR = v end },
-	{ id = "TIEMPO_MEGA_AEREO", nombre = "Mantener Space para mega salto (s)", tipo = "number", min = 0.1, max = 2,
-			get = function() return GH.TIEMPO_MEGA_AEREO end, set = function(v) GH.TIEMPO_MEGA_AEREO = v end },
+	{ id = "TIEMPO_MEGA_SUBIDA", nombre = "Mantener Space para mega turbo hacia arriba (s)", tipo = "number", min = 0.1, max = 5,
+		get = function() return GH.TIEMPO_MEGA_SUBIDA end, set = function(v) GH.TIEMPO_MEGA_SUBIDA = v end },
+	{ id = "VEL_MEGA_SUBIDA", nombre = "Velocidad del mega turbo hacia arriba (studs/s)", tipo = "number", min = 100, max = 2000,
+		get = function() return GH.VEL_MEGA_SUBIDA end, set = function(v) GH.VEL_MEGA_SUBIDA = v end },
+	{ id = "DASH_VEL_LATERAL", nombre = "Control lateral durante el dash (studs/s, 0 = apagado)", tipo = "number", min = 0, max = 300,
+		get = function() return GH.DASH_VEL_LATERAL end, set = function(v) GH.DASH_VEL_LATERAL = v end },
+	{ id = "AUTO_ATERRIZAR", nombre = "Apagar el vuelo solo al tocar el suelo", tipo = "bool",
+		get = function() return GH.AUTO_ATERRIZAR end, set = function(v) GH.AUTO_ATERRIZAR = v end },
+	{ id = "ANTI_TAMBALEO", nombre = "Estabilizar el cuerpo en vuelo (anti-tambaleo)", tipo = "bool",
+		get = function() return GH.ANTI_TAMBALEO end, set = function(v) GH.ANTI_TAMBALEO = v end },
 	{ id = "ACEL_VERTICAL_FRENAR_SOSTENIENDO", nombre = "Freno de subida (Space mantenido)", tipo = "number", min = 0.5, max = 100,
 			get = function() return ACEL_VERTICAL_FRENAR_SOSTENIENDO end, set = function(v) ACEL_VERTICAL_FRENAR_SOSTENIENDO = v end },
 	{ id = "VEL_SUBIR", nombre = "Velocidad al subir con Space (studs/s)", tipo = "number", min = 20, max = 800,
@@ -644,7 +652,6 @@ local AJUSTES = {
 	{ id = "ALFA_MAX", nombre = "Opacidad de efectos", tipo = "number", min = 0.05, max = 1,
 		get = function() return ALFA_MAX end, set = function(v) ALFA_MAX = v end },
 }
-local holdAereo = { activo = false, t = 0, hecho = false }
 
 local function LoadAnim(id, priority, looped)
 	if not animator then return nil end
@@ -911,6 +918,28 @@ function GH.ActualizarGiro(dt)
 	end
 end
 
+-- v11: ANTI-TAMBALEO. El LinearVelocity empujaba desde el attachment del HumanoidRootPart, que NO esta en el
+-- centro de masa del cuerpo (las poses desplazan/inclinan el torso con RootJoint.C0). Esa fuerza fuera de eje
+-- generaba un par que hacia balancear al personaje. Se mueve el attachment al centro de masa del ensamble
+-- (igual que BodyVelocity en Fly) y se anula el balanceo en X/Z; el giro (yaw) lo sigue llevando el BodyGyro.
+function GH.EstabilizarCuerpo()
+	local ok, com = pcall(function()
+		return rootPart.AssemblyCenterOfMass
+	end)
+
+	if ok and com and EsFinito(com) and fuerzaAttach and fuerzaAttach.Parent == rootPart then
+		pcall(function()
+			fuerzaAttach.WorldPosition = com
+		end)
+	end
+
+	local av = rootPart.AssemblyAngularVelocity
+
+	if EsFinito(av) and (math.abs(av.X) > 0.02 or math.abs(av.Z) > 0.02) then
+		rootPart.AssemblyAngularVelocity = Vector3.new(0, av.Y, 0)
+	end
+end
+
 local function ActualizarFuerzas()
 	if not (rootPart and humanoid) then return end
 
@@ -930,6 +959,10 @@ local function ActualizarFuerzas()
 
 	if not antiGravedad.Enabled then
 		antiGravedad.Enabled = true
+	end
+
+	if GH.ANTI_TAMBALEO then
+		GH.EstabilizarCuerpo()
 	end
 
 	local masa = rootPart.AssemblyMass
@@ -964,7 +997,28 @@ local function ActualizarFuerzas()
 
 		local k = (ahora - dash.t0) / math.max(dash.dur, 0.05)
 
-		fuerzaVel.VectorVelocity = dash.dir * VelocidadImpulso(k)
+		local vDash = dash.dir * VelocidadImpulso(k)
+
+		-- v11: durante el dash se puede mover hacia los lados (A/D respecto a la direccion del dash)
+		if conInput and GH.DASH_VEL_LATERAL > 0 and UserInputService:GetFocusedTextBox() == nil then
+			local lado = Vector3.yAxis:Cross(dash.dir)
+
+			if lado.Magnitude < 0.2 then
+				local r = cam and cam.CFrame.RightVector or rootPart.CFrame.RightVector
+
+				lado = Vector3.new(r.X, 0, r.Z)
+			end
+
+			if lado.Magnitude > 0.01 then
+				lado = lado.Unit
+
+				local quiere = math.clamp(moveDir:Dot(lado), -1, 1)
+
+				vDash = vDash + lado * (quiere * GH.DASH_VEL_LATERAL)
+			end
+		end
+
+		fuerzaVel.VectorVelocity = vDash
 		fuerzaVel.MaxAxesForce = Vector3.new(masa * ACEL_DASH, masa * ACEL_DASH, masa * ACEL_DASH)
 		return
 	end
@@ -1015,7 +1069,12 @@ local function ActualizarFuerzas()
 	local subir = not escribiendo and UserInputService:IsKeyDown(Enum.KeyCode.Space)
 	local bajar = not escribiendo
 		and (UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) or UserInputService:IsKeyDown(Enum.KeyCode.RightControl))
-	local vert = (subir and 1 or 0) - (bajar and 1 or 0)
+	local megaUp = GH.megaUp.activo
+		local vert = (subir and 1 or 0) - (bajar and 1 or 0)
+
+		if megaUp then
+			vert = GH.PESO_MEGA_SUBIDA - (bajar and 1 or 0)
+		end
 
 	local vel = velActual
 	local rap = vel.Magnitude
@@ -1028,14 +1087,14 @@ local function ActualizarFuerzas()
 		-- y al soltar todo se frena en seco (PARADA_INSTANTANEA). Los impulsos (dash, agarre,
 		-- ascenso de Space) se aplican aparte, mas abajo, igual que antes.
 		local mov = adelante * f + derecha * s + Vector3.new(0, vert, 0)
-		local tasa = boost and GH.FLY_ACEL.turbo or GH.FLY_ACEL.normal
+		local tasa = megaUp and GH.FLY_ACEL.megaup or (boost and GH.FLY_ACEL.turbo or GH.FLY_ACEL.normal)
 		local suavizado = 1 - math.exp(-tasa * dt)
 
 		hayEntrada = mov.Magnitude > 0.01
 
 		if hayEntrada then
 			local u = mov.Unit
-			local vertical = u.Y > 0 and GH.VEL_SUBIR or GH.VEL_BAJAR
+			local vertical = u.Y > 0 and (megaUp and GH.VEL_MEGA_SUBIDA or GH.VEL_SUBIR) or GH.VEL_BAJAR
 			local rapidez = VELOCIDAD_VUELO + (vertical - VELOCIDAD_VUELO) * math.abs(u.Y)
 
 			vObj = u * (rapidez * mult)
@@ -1086,8 +1145,9 @@ local function ActualizarFuerzas()
 		end
 
 		if vert ~= 0 then
-			local vy = vert > 0 and GH.VEL_SUBIR or -GH.VEL_BAJAR
-			local tope = (vert > 0 and GH.VEL_SUBIR or GH.VEL_BAJAR) * mult * 1.2
+			local velSub = megaUp and GH.VEL_MEGA_SUBIDA or GH.VEL_SUBIR
+				local vy = vert > 0 and velSub or -GH.VEL_BAJAR
+			local tope = (vert > 0 and velSub or GH.VEL_BAJAR) * mult * 1.2
 
 			vObj = Vector3.new(vObj.X, math.clamp(vObj.Y + vy * mult, -tope, tope), vObj.Z)
 		end
@@ -2087,6 +2147,189 @@ do
 		end
 	end
 
+	-- v11: efectos del mega turbo hacia arriba, adaptados de MegaUpEffects de Fly a la paleta de Gravattack:
+	-- ondas sonicas apiladas que caen bajo el personaje, aura plana de aire, estelas verticales, destello y sonido.
+	E.subida = { activo = false, acc = 0 }
+
+	function E.DiscoPlano(pos, pos1, s0, s1, dur, imagen, color, alfa, rot)
+		if not carpeta then return end
+
+		pos1 = pos1 or pos
+
+		local p = Instance.new("Part")
+		p.Name = "DiscoSubida"
+		p.Anchored = true
+		p.CanCollide = false
+		p.CanQuery = false
+		p.CanTouch = false
+		p.CastShadow = false
+		p.Transparency = 1
+		p.Size = Vector3.new(s0, s0, 0.01)
+		p.CFrame = CFrame.lookAt(pos, pos + Vector3.yAxis, Vector3.xAxis)
+		p.Parent = carpeta
+
+		local imgs = {}
+
+		for _, cara in ipairs({ Enum.NormalId.Front, Enum.NormalId.Back }) do
+			local sg = Instance.new("SurfaceGui")
+			sg.Face = cara
+			sg.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
+			sg.CanvasSize = Vector2.new(512, 512)
+			sg.AlwaysOnTop = false
+			sg.LightInfluence = 0
+			sg.Parent = p
+
+			local img = Instance.new("ImageLabel")
+			img.Size = UDim2.fromScale(1, 1)
+			img.BackgroundTransparency = 1
+			img.Image = imagen
+			img.ImageColor3 = color
+			img.ImageTransparency = alfa
+			img.ScaleType = Enum.ScaleType.Fit
+			img.Rotation = rot or 0
+			img.Parent = sg
+
+			imgs[#imgs + 1] = img
+		end
+
+		TweenService:Create(p, TweenInfo.new(dur, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
+			Size = Vector3.new(s1, s1, 0.01),
+			CFrame = CFrame.lookAt(pos1, pos1 + Vector3.yAxis, Vector3.xAxis),
+		}):Play()
+
+		for _, img in ipairs(imgs) do
+			TweenService:Create(img, TweenInfo.new(dur + 0.08, Enum.EasingStyle.Sine, Enum.EasingDirection.In),
+				{ ImageTransparency = 1 }):Play()
+		end
+
+		task.delay(dur + 0.2, function()
+			pcall(function()
+				p:Destroy()
+			end)
+		end)
+	end
+
+	function E.CentroSubida()
+		local base = V4D.PosRaiz() or (rootPart and rootPart.Position)
+
+		return base and (base + Vector3.new(0, 7, 0)) or nil
+	end
+
+	function E.OndasSubida()
+		local capas = {
+			{ y0 = 0, y1 = -2, s0 = 2, s1 = 25, dur = 0.15 },
+			{ y0 = -1, y1 = -6, s0 = 4, s1 = 45, dur = 0.20 },
+			{ y0 = -2, y1 = -12, s0 = 8, s1 = 70, dur = 0.25 },
+			{ y0 = -3, y1 = -20, s0 = 12, s1 = 100, dur = 0.30 },
+			{ y0 = -4, y1 = -30, s0 = 16, s1 = 140, dur = 0.35 },
+		}
+		local esc = 1.2 * ESCALA_ONDA_MEGA / 0.55
+
+		for i, c in ipairs(capas) do
+			task.delay((i - 1) * 0.03, function()
+				local base = E.CentroSubida()
+
+				if not base or not carpeta then return end
+
+				E.DiscoPlano(base + Vector3.new(0, c.y0, 0), base + Vector3.new(0, c.y1, 0),
+					c.s0, c.s1 * esc, c.dur, FLY_RING, COLOR_AFO_CLARO, 0.4, 0)
+			end)
+		end
+	end
+
+	function E.AuraSubida()
+		local base = E.CentroSubida()
+
+		if not base then return end
+
+		local esc = ESCALA_ONDA_MEGA / 0.55
+
+		E.DiscoPlano(base, base, 1, 200 * esc, 0.14, FLY_AIRSHOCK, COLOR_AIRE, 0.55, 0)
+
+		task.delay(0.05, function()
+			local b2 = E.CentroSubida()
+
+			if not b2 or not carpeta then return end
+
+			E.DiscoPlano(b2, b2, 1, 320 * esc, 0.22, FLY_AIRSHOCK, COLOR_AFO_CLARO, 0.5, 22)
+		end)
+	end
+
+	function E.DestelloPantalla()
+		local pg = player:FindFirstChildOfClass("PlayerGui")
+
+		if not pg then return end
+
+		local sg = Instance.new("ScreenGui")
+		sg.Name = "AFO_MegaSubidaFlash"
+		sg.ResetOnSpawn = false
+		sg.IgnoreGuiInset = true
+		sg.DisplayOrder = 950
+		sg.Parent = pg
+
+		local f = Instance.new("Frame")
+		f.Size = UDim2.fromScale(1, 1)
+		f.BackgroundColor3 = COLOR_AFO_CLARO
+		f.BackgroundTransparency = 1
+		f.BorderSizePixel = 0
+		f.Parent = sg
+
+		local op = math.clamp(0.14 * ALFA_MAX / 0.75, 0.02, 0.3)
+
+		TweenService:Create(f, TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+			{ BackgroundTransparency = 1 - op }):Play()
+
+		task.delay(0.08, function()
+			TweenService:Create(f, TweenInfo.new(0.35, Enum.EasingStyle.Sine, Enum.EasingDirection.In),
+				{ BackgroundTransparency = 1 }):Play()
+		end)
+
+		task.delay(0.6, function()
+			pcall(function()
+				sg:Destroy()
+			end)
+		end)
+	end
+
+	function E.RenderSubida(dt)
+		local sb = E.subida
+
+		if not sb.activo then return end
+
+		if not (rootPart and rootPart.Parent) or not isFloating then
+			sb.activo = false
+			return
+		end
+
+		sb.acc = sb.acc + dt
+
+		if sb.acc >= 0.1 then
+			sb.acc = 0
+
+			E.CrearEstela(Vector3.yAxis)
+			E.CrearEstela(Vector3.yAxis)
+		end
+	end
+
+	function FX.MegaSubidaInicio()
+		if not Preparar() or not rootPart then return end
+
+		local pos = V4D.PosRaiz() or rootPart.Position
+
+		E.SonidoLocal(IDS_MEGA.sfx, 0.9, 1)
+		E.OndasSubida()
+		E.AuraSubida()
+		E.OndaAire(pos, Vector3.yAxis, ESCALA_ONDA_MEGA / 0.55, 0.9)
+		E.DestelloPantalla()
+
+		E.subida.activo = true
+		E.subida.acc = 0
+	end
+
+	function FX.MegaSubidaFin()
+		E.subida.activo = false
+	end
+
 	function FX.Iniciar()
 		Preparar()
 	end
@@ -2095,6 +2338,7 @@ do
 		if not carpeta then return end
 
 		E.RenderEstela(dt)
+		E.RenderSubida(dt)
 		E.RenderAnillos(dt)
 		RenderCarga(dt)
 		RenderOnda(dt)
@@ -2217,6 +2461,7 @@ do
 
 	function FX.Destruir()
 		E.impulso.activo = false
+		E.subida.activo = false
 		E.viento = { rayas = {}, fase = 0 }
 		E.anillosElec = {}
 		E.poolAnillos = {}
@@ -2394,7 +2639,7 @@ local POSE_M = {
 	FRECUENCIA_LEVITACION = 1.5,
 }
 
-local POSE_VEL_C0 = { normal = 10, turbo = 18, mega = 18 }
+local POSE_VEL_C0 = { normal = 10, turbo = 18, mega = 18, megaup = 18 }
 
 local P = {
 	t = {},
@@ -2909,6 +3154,34 @@ local function PMegaPaso()
 	end
 end
 
+local function PMegaSubidaPaso()
+	local es = P.t.es
+
+	if not es then return end
+
+	if not es.IsPlaying then
+		PJugar(es, 0.15, 1, 0)
+
+		P.esPend = true
+
+		return
+	end
+
+	if es.Speed ~= 0 then
+		pcall(function()
+			es:AdjustSpeed(0)
+		end)
+	end
+
+	if P.esPend and es.Length > 0 then
+		P.esPend = false
+
+		pcall(function()
+			es.TimePosition = es.Length * 0.5
+		end)
+	end
+end
+
 local function PCambiarModo(nuevo)
 	local viejo = P.modo
 	local T = P.t
@@ -2920,12 +3193,38 @@ local function PCambiarModo(nuevo)
 		PParar(T.mp, 0.3)
 		PParar(T.mbase, 0.3)
 
+		if viejo == "megaup" then
+			PParar(T.es, 0.25)
+
+			P.esPend = false
+		end
+
 		P.sigAplicada = nil
 		P.sigVista = nil
 		P.quieto = 0
 
 		if viejo ~= nil then
 			PMarcarFundido(0.25)
+		end
+	elseif nuevo == "megaup" then
+		PPararNormal(PFade(0.12))
+		PParar(T.tp, 0.2)
+		PParar(T.mp, 0.2)
+		PParar(T.mbase, 0.2)
+
+		if T.es then
+			pcall(function()
+				T.es.Priority = Enum.AnimationPriority.Action4
+				T.es.Looped = false
+
+				if T.es.IsPlaying then
+					T.es:Stop(0)
+				end
+
+				T.es:Play(PFade(0.12), 1, 0)
+			end)
+
+			P.esPend = true
 		end
 	elseif nuevo == "turbo" then
 		PPararNormal(PFade(0.18))
@@ -2955,6 +3254,11 @@ local function PC0Paso(dt, modo)
 		local y = POSE_M.COMPENSACION_ALTURA + math.sin(tick() * POSE_M.FRECUENCIA_LEVITACION) * POSE_M.AMPLITUD_LEVITACION
 
 		obj = o * CFrame.new(0, y, 0) * CFrame.Angles(math.rad(POSE_M.INCLINACION_GRADOS * P.signo), 0, 0)
+	elseif modo == "megaup" then
+		-- v11: mega turbo hacia arriba (como Fly): brazos arriba (espacio_sec congelada) y cuerpo recto, levitando
+		local y = POSE_M.COMPENSACION_ALTURA + math.sin(tick() * POSE_M.FRECUENCIA_LEVITACION) * (POSE_M.AMPLITUD_LEVITACION * 0.5)
+
+		obj = o * CFrame.new(0, y, 0)
 	else
 		obj = o + Vector3.new(0, POSE_N.COMPENSACION_ALTURA, 0)
 	end
@@ -3357,7 +3661,8 @@ function Pose.Actualizar(dt)
 
 	local poseMega = mega.agarre ~= nil or (mega.activo and dash.tipo == "adelante")
 	local dashLateral = mega.activo and mega.agarre == nil and dash.tipo ~= "adelante"
-	local modo = poseMega and "mega" or (P.turboOn and "turbo" or "normal")
+	local poseSubida = GH.megaUp.activo
+	local modo = poseMega and "mega" or (poseSubida and "megaup" or (P.turboOn and "turbo" or "normal"))
 
 	if modo ~= P.modo then
 		PCambiarModo(modo)
@@ -3387,6 +3692,8 @@ function Pose.Actualizar(dt)
 			PNormalPaso(dt, kw, ks, ka, kd, subiendo, mueve)
 		elseif modo == "turbo" then
 			PTurboPaso()
+		elseif modo == "megaup" then
+			PMegaSubidaPaso()
 		else
 			PMegaPaso()
 		end
@@ -4739,6 +5046,17 @@ local function RevisarImpactoSuelo(dt)
 	local velocidad = math.clamp((-vel.Y + 0.3 * velH) * IMPACTO_ESCALA_VEL, 22, 150)
 	local altura = math.max(ALTURA_MIN_EPICA + 1, rootPart.Position.Y - suelo.Y)
 
+	-- v11: el vuelo NO se apaga solo: se corta el impulso y queda el efecto de impacto
+	if not GH.AUTO_ATERRIZAR then
+		TerminarMega()
+
+		rootPart.AssemblyLinearVelocity = Vector3.new(vel.X, 0, vel.Z)
+
+		EfectosAterrizaje(suelo + Vector3.new(0, 0.05, 0), velocidad)
+
+		return true
+	end
+
 	isSlamming = true
 	CancelarSuspension()
 	DetenerAnimacionesCustom(0.1)
@@ -5067,7 +5385,8 @@ local function SetupCharacter(newCharacter)
 	dash.fin = 0
 	dash.buffer = 0
 	ascenso.dur = 0
-	holdAereo.activo = false
+	GH.megaUp.activo = false
+	GH.megaUp.t = 0
 
 	local lastHealth = humanoid.Health
 
@@ -5081,6 +5400,7 @@ local function SetupCharacter(newCharacter)
 
 	table.insert(_charConns, humanoid.Died:Connect(function()
 		isFloating = false
+		GH.FinMegaSubida()
 		Pose.Apagar(0)
 		ApagarFuerzas()
 		FX.Cancelar()
@@ -5119,11 +5439,71 @@ function GH.TiempoRequerido()
 	return GH.TIEMPO_ACTIVAR
 end
 
+function GH.FinMegaSubida()
+	local mu = GH.megaUp
+
+	mu.t = 0
+
+	if mu.activo then
+		mu.activo = false
+		FX.MegaSubidaFin()
+	end
+end
+
+-- v11: con el vuelo activo, mantener Space sube (como en Fly); pasado TIEMPO_MEGA_SUBIDA se activa el
+-- mega turbo hacia arriba mientras Space siga pulsado. No hay salto ni impulso al pulsar Space.
+function GH.PasoMegaSubida(dt)
+	local mu = GH.megaUp
+	local libre = isFloating and isHoldingSpace and not isSlamming
+		and not mega.activo and mega.agarre == nil
+		and UserInputService:GetFocusedTextBox() == nil
+		and not EstaSuspendido()
+
+	if not libre then
+		GH.FinMegaSubida()
+		FX.Cancelar()
+
+		return
+	end
+
+	if mu.activo then
+		FX.Cancelar()
+
+		return
+	end
+
+	mu.t = mu.t + dt
+
+	local req = math.max(GH.TIEMPO_MEGA_SUBIDA, 0.1)
+
+	if mu.t >= req then
+		mu.activo = true
+
+		FX.Cancelar()
+
+		local v = rootPart.AssemblyLinearVelocity
+
+		rootPart.AssemblyLinearVelocity = Vector3.new(v.X, math.max(v.Y, GH.VEL_MEGA_SUBIDA * 0.6), v.Z)
+
+		FX.MegaSubidaInicio()
+
+		return
+	end
+
+	local inicio = math.min(math.max(req * GH.INICIO_VISUAL_FRACCION, GH.INICIO_VISUAL_MIN), req * 0.8)
+
+	if mu.t > inicio then
+		FX.Cargar(((mu.t - inicio) / (req - inicio)) ^ 1.6)
+	else
+		FX.Cancelar()
+	end
+end
+
 local function ActivarAntigravedad(estilo)
 	if isFloating or not (rootPart and humanoid) then return end
 
 	isFloating = true
-	holdAereo.activo = false
+	GH.FinMegaSubida()
 	GH.holdTimer = 0
 	GH.tSuelo = 0
 	FX.Cancelar()
@@ -5174,6 +5554,7 @@ local function DesactivarVuelo(frenar)
 	if not isFloating then return end
 
 	isFloating = false
+	GH.FinMegaSubida()
 	GH.holdTimer = 0
 	GH.tSuelo = 0
 	GH.despegado = true
@@ -5240,40 +5621,6 @@ local function AlternarVuelo()
 		end
 
 		ActivarAntigravedad("fly")
-	end
-end
-
-local function MegaSaltoAereo()
-	if not (rootPart and humanoid and isFloating) then return end
-
-	holdAereo.hecho = true
-
-	local moveDir = humanoid.MoveDirection
-	local velActual = rootPart.AssemblyLinearVelocity
-	local vMega = IniciarAscenso(ALTURA_MEGA_AEREO, GH.TIEMPO_ASCENSO_MEGA_AEREO)
-	local deltaV = vMega - velActual.Y
-
-	if animReSalto then
-		animReSalto:Play(0.1)
-		animReSalto:AdjustSpeed(2.5)
-		GH.SuavizarFinal(animReSalto)
-	end
-
-	EncenderFuerzas()
-
-	local xz = Vector3.new(velActual.X, 0, velActual.Z)
-
-	if moveDir.Magnitude > 0.05 then
-		xz = moveDir * IMPULSO_EXPLOSIVO_XZ
-	end
-
-	rootPart.AssemblyLinearVelocity = Vector3.new(xz.X, vMega, xz.Z)
-
-	FX.RafagaAbajo(deltaV)
-
-	if MEGA_AEREO_REPETIBLE then
-		holdAereo.t = 0
-		holdAereo.hecho = false
 	end
 end
 
@@ -5356,33 +5703,15 @@ function M.Start(Keys)
 		if kc == Enum.KeyCode.Space then
 			isHoldingSpace = true
 
-			local suspendido = EstaSuspendido()
+			-- v11: con el vuelo activo Space ya NO da un salto: se mantiene para subir y, pasado
+			-- TIEMPO_MEGA_SUBIDA, se activa el mega turbo hacia arriba (como en Fly)
+			GH.FinMegaSubida()
 
-			if isFloating or suspendido then
-				if suspendido then
-					CancelarSuspension()
-				end
-
-				if animReSalto then
-					animReSalto:Play(0.1)
-					animReSalto:AdjustSpeed(2)
-					GH.SuavizarFinal(animReSalto)
-				end
-
-				local velActual = rootPart.AssemblyLinearVelocity
-				local vSalto = IniciarAscenso(ALTURA_SALTO_AEREO, TIEMPO_SALTO_AEREO)
-				local deltaV = vSalto - velActual.Y
-
-				holdAereo.activo = true
-				holdAereo.t = 0
-				holdAereo.hecho = false
+			if EstaSuspendido() then
+				CancelarSuspension()
 
 				isFloating = true
 				EncenderFuerzas()
-
-				rootPart.AssemblyLinearVelocity = Vector3.new(velActual.X, vSalto, velActual.Z)
-
-				FX.RafagaAbajo(deltaV)
 			end
 		elseif kc == TECLA_VUELO then
 			AlternarVuelo()
@@ -5397,7 +5726,7 @@ function M.Start(Keys)
 
 	local inputEndedConn = UserInputService.InputEnded:Connect(function(input)
 		if input.KeyCode == Enum.KeyCode.Space then
-			holdAereo.activo = false
+			GH.FinMegaSubida()
 			isHoldingSpace = false
 			GH.holdTimer = 0
 			GH.tSuelo = 0
@@ -5449,8 +5778,8 @@ function M.Start(Keys)
 			return
 		end
 
-		-- aterrizaje automatico: al tocar suelo el vuelo se apaga (se reactiva si sigues manteniendo Space)
-		if isFloating then
+		-- aterrizaje automatico (v11: DESACTIVADO por defecto: el vuelo SOLO se apaga con la tecla de vuelo)
+		if isFloating and GH.AUTO_ATERRIZAR then
 			if not GH.despegado and not GH.EstaEnElSuelo() then
 				GH.despegado = true
 			end
@@ -5492,23 +5821,8 @@ function M.Start(Keys)
 			FX.Cancelar()
 		end
 
-		if isFloating and holdAereo.activo and isHoldingSpace and not holdAereo.hecho then
-			holdAereo.t += dt
-
-			if holdAereo.t >= GH.TIEMPO_MEGA_AEREO then
-				MegaSaltoAereo()
-			else
-				local inicioAereo = math.min(
-					math.max(GH.TIEMPO_MEGA_AEREO * GH.INICIO_VISUAL_FRACCION, GH.INICIO_VISUAL_MIN),
-					GH.TIEMPO_MEGA_AEREO * 0.8
-				)
-
-				if holdAereo.t > inicioAereo then
-					FX.Cargar(((holdAereo.t - inicioAereo) / (GH.TIEMPO_MEGA_AEREO - inicioAereo)) ^ 1.6)
-				end
-			end
-		elseif isFloating then
-			FX.Cancelar()
+		if isFloating then
+			GH.PasoMegaSubida(dt)
 		end
 
 		if isFloating then
@@ -5543,6 +5857,8 @@ function M.Stop()
 	RestaurarEstadosSuelo()
 	DestruirFuerzas()
 	FX.Destruir()
+	GH.megaUp.activo = false
+	GH.megaUp.t = 0
 	tokenAterrizaje += 1
 	DetenerSacudida()
 
