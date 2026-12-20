@@ -1,3 +1,11 @@
+-- Gravattack v21 (sobre v20: dash adelante/atras/laterales con +25% de potencia, ajustable con GH.POTENCIA_DASH)
+-- Gravattack v20 (sobre v19: bloqueo con F portado de Fly: misma animacion y mismo comportamiento de respiracion)
+-- Gravattack v19 (sobre v18: optimizacion de rendimiento: escrituras a constraints solo si cambian, viento y estelas
+-- mas baratos, guardian mas liviano y perfilador eliminado)
+-- Gravattack v16 (sobre v15: inclinacion del cuerpo con el cursor, direccion de vuelo mas pulida y dash lateral con la pose lateral sostenida)
+-- Gravattack v12 (sobre v11: giro estable con AlignOrientation + anti-volteo, viento desde el cuerpo, dash sin frenazo final)
+-- Gravattack v11: dash con control lateral, el vuelo solo se apaga con la tecla de vuelo,
+-- mega turbo hacia arriba estilo Fly (mantener Space) y anti-tambaleo.
 local M = {}
 
 local Players = game:GetService("Players")
@@ -115,7 +123,7 @@ local ESCALA_ONDA_MEGA = 0.55
 local ENFRIAMIENTO_DASH = 0.35
 local DISTANCIA_DASH_ATRAS = 117
 local DURACION_DASH_ATRAS = 0.56
-local DISTANCIA_DASH_LATERAL = 234
+local DISTANCIA_DASH_LATERAL = 175.5
 local DURACION_DASH_LATERAL = 0.56
 local BUFFER_DASH = 0.18
 local ACEL_DASH = 100000
