@@ -185,7 +185,7 @@ local GH = {
 		ANTI_TAMBALEO = true,
 		megaUp = { activo = false, t = 0 },
 	VELOCIDAD_SALIDA_DASH = 70,       -- v12: ahora es solo el MINIMO; la salida real es dinamica (ver FACTOR_SALIDA_DASH)
-	FACTOR_SALIDA_DASH = 1.15,        -- v12: salida del dash = velocidad de vuelo actual (x boost si Shift) x este factor
+	FACTOR_SALIDA_DASH = 1.15,        -- v12: salida del dash = velocidad de vuelo actual x este factor
 	FACTOR_SALIDA_ENTRADA = 0.6,      -- v12: ademas nunca sale por debajo de esta fraccion de la velocidad con la que entraste
 	ACEL_INERCIA_DASH = 10,
 	INERCIA_DASH = 2.2,
@@ -193,6 +193,12 @@ local GH = {
 	VEL_SUBIR = 220,                  -- velocidad vertical al mantener Space (studs/s)
 	VEL_BAJAR = 300,                  -- velocidad vertical al mantener Ctrl (studs/s)
 	AIM_PITCH_CURSOR = false,         -- false: el pitch sale de la camara (se puede subir/bajar sin shiftlock)
+	AIM_YAW_OFFSET_MAX = 60,          -- v12: maximo giro (grados) del cuerpo hacia el cursor respecto a la camara
+	INCLINAR_PITCH = true,            -- v12: el cuerpo se inclina arriba/abajo siguiendo la mira (antes solo giraba izq/der)
+	INCLINACION_PITCH = 1.0,          -- v12: cuanto de la inclinacion de la mira se aplica al cuerpo (0..1)
+	INCLINACION_MAX = 80,             -- v12: inclinacion maxima del cuerpo (grados)
+	INCLINACION_RATE = 10,            -- v12: suavizado de la inclinacion
+	ACEL_VERTICAL_INERCIA = 160,      -- v12: tras un dash, la velocidad vertical se anula a esta aceleracion (evita bajar solo)
 	GYRO_RESPUESTA = 60,              -- v12: Responsiveness del AlignOrientation (5-200). Reemplaza al BodyGyro (P/D fijos, inestable)
 	GYRO_P = 600000,
 	GYRO_D = 2500,
@@ -425,68 +431,94 @@ end
 -- Sistema de mouse portado de Fly (FlightController.getAimCFrame):
 -- la direccion de vuelo sale del rayo del cursor, no del centro de la camara.
 -- Con shift-lock (MouseBehavior = LockCenter) el cursor esta centrado y da lo mismo que la camara.
+-- v12: SIN PUNTOS MUERTOS. Antes el yaw salia de la direccion horizontal del rayo del cursor: con la camara muy
+-- inclinada (o el cursor cerca del cenit / fuera de la ventana) esa direccion saltaba ~180 grados y el cuerpo
+-- se volvia loco. Ahora el yaw = yaw de la camara + angulo horizontal del cursor en PANTALLA (acotado), el pitch
+-- sale de la camara, y el "adelante" de la camara es estable incluso mirando recto arriba/abajo.
+local function AdelanteHorizontalCamara(cam)
+	local cf = cam.CFrame
+	local l, u = cf.LookVector, cf.UpVector
+	-- mirando arriba/abajo, el UpVector apunta (hacia atras/adelante) en horizontal: se combinan y nunca se anula
+	local v = Vector3.new(l.X, 0, l.Z) - math.sign(l.Y) * Vector3.new(u.X, 0, u.Z)
+
+	if v.Magnitude > 1e-3 then
+		return v.Unit
+	end
+
+	if GH.yawSuave then return GH.yawSuave end
+
+	local rl = rootPart and rootPart.CFrame.LookVector or Vector3.zAxis
+
+	return Vector3.new(rl.X, 0, rl.Z).Unit
+end
+
+-- devuelve: direccion de mira (con pitch), direccion horizontal (yaw), pitch en radianes
 function GH.MiraCruda(cam)
 	cam = cam or workspace.CurrentCamera
 
 	if not cam then return nil end
 
-	local camLook = cam.CFrame.LookVector
-	local dir = camLook
+	local look = cam.CFrame.LookVector
+	local fwd = AdelanteHorizontalCamara(cam)
+	local off, offV = 0, 0
 
-	if GH.AIM_MOUSE and UserInputService.MouseEnabled then
-		local ok, rd = pcall(function()
-			local m = UserInputService:GetMouseLocation()
-
-			return cam:ViewportPointToRay(m.X, m.Y).Direction
+	if GH.AIM_MOUSE and UserInputService.MouseEnabled
+		and UserInputService.MouseBehavior ~= Enum.MouseBehavior.LockCenter then
+		local ok, m = pcall(function()
+			return UserInputService:GetMouseLocation()
 		end)
 
-		if ok and rd and EsFinito(rd) and rd.Magnitude > 0.01 then
-			dir = rd.Unit
+		local vp = cam.ViewportSize
+
+		if ok and m and vp.X > 1 and vp.Y > 1 then
+			local t = math.tan(math.rad(cam.FieldOfView) / 2)
+			local nx = (math.clamp(m.X, 0, vp.X) - vp.X / 2) / (vp.Y / 2)
+			local ny = (math.clamp(m.Y, 0, vp.Y) - vp.Y / 2) / (vp.Y / 2)
+			local maxO = math.rad(GH.AIM_YAW_OFFSET_MAX)
+
+			off = math.clamp(math.atan(nx * t), -maxO, maxO)
+			offV = math.atan(ny * t)
 		end
 	end
 
-	local plano = math.sqrt(dir.X * dir.X + dir.Z * dir.Z)
-	local planoCam = math.sqrt(camLook.X * camLook.X + camLook.Z * camLook.Z)
+	-- cursor a la derecha => girar a la derecha (giro negativo sobre +Y)
+	local yawDir = CFrame.Angles(0, -off, 0):VectorToWorldSpace(fwd)
 
-	-- sin shiftlock el cursor casi no puede inclinar la mira: el pitch se toma de la camara
-	if not GH.AIM_PITCH_CURSOR and plano > 0.0001 and planoCam > 0.0001 then
-		local cp = math.atan2(camLook.Y, planoCam)
-		local h = Vector3.new(dir.X, 0, dir.Z).Unit
+	local planoLook = math.sqrt(look.X * look.X + look.Z * look.Z)
+	local pitch = math.atan2(look.Y, planoLook)
 
-		dir = h * math.cos(cp) + Vector3.new(0, math.sin(cp), 0)
-		plano = math.sqrt(dir.X * dir.X + dir.Z * dir.Z)
+	if GH.AIM_PITCH_CURSOR then
+		pitch = pitch - offV
 	end
 
-	if plano > 0.0001 then
-		local pitch = math.atan2(dir.Y, plano)
-		local maxP = math.rad(GH.AIM_PITCH_MAX)
-		local c = math.clamp(pitch, -maxP, maxP)
+	local maxP = math.rad(GH.AIM_PITCH_MAX)
 
-		if c ~= pitch then
-			local h = Vector3.new(dir.X, 0, dir.Z).Unit
+	pitch = math.clamp(pitch, -maxP, maxP)
 
-			dir = h * math.cos(c) + Vector3.new(0, math.sin(c), 0)
-		end
-	end
+	local dir = yawDir * math.cos(pitch) + Vector3.new(0, math.sin(pitch), 0)
 
-	return dir
+	return dir, yawDir, pitch
 end
 
 -- se actualiza UNA vez por frame (RenderStepped) y todo lo demas lee el mismo valor: evita temblores en dash
 function GH.ActualizarMira(dt)
-	local raw = GH.MiraCruda()
+	local raw, yawRaw = GH.MiraCruda()
 
 	if not raw then return end
 
-	if not GH.aimSuave then
+	if not GH.aimSuave or not GH.yawSuave then
 		GH.aimSuave = raw
+		GH.yawSuave = yawRaw
+
 		return
 	end
 
 	local k = 1 - math.exp(-30 * math.clamp(dt, 1 / 240, 0.1))
 	local n = GH.aimSuave:Lerp(raw, k)
+	local ny = GH.yawSuave:Lerp(yawRaw, k)
 
 	GH.aimSuave = n.Magnitude > 0.01 and n.Unit or raw
+	GH.yawSuave = ny.Magnitude > 0.01 and ny.Unit or yawRaw
 end
 
 function GH.DireccionMira(cam)
@@ -628,6 +660,8 @@ local AJUSTES = {
 		get = function() return GH.AUTO_ATERRIZAR end, set = function(v) GH.AUTO_ATERRIZAR = v end },
 	{ id = "ALTURA_CAIDA_EPICA_APAGAR", nombre = "Caída épica al apagar el vuelo desde esta altura (studs, 0 = apagado)", tipo = "number", min = 0, max = 500,
 		get = function() return GH.ALTURA_CAIDA_EPICA_APAGAR end, set = function(v) GH.ALTURA_CAIDA_EPICA_APAGAR = v end },
+	{ id = "INCLINAR_PITCH", nombre = "Inclinar el cuerpo arriba/abajo con la mira", tipo = "bool",
+		get = function() return GH.INCLINAR_PITCH end, set = function(v) GH.INCLINAR_PITCH = v end },
 	{ id = "ANTI_TAMBALEO", nombre = "Estabilizar el cuerpo en vuelo (anti-tambaleo)", tipo = "bool",
 		get = function() return GH.ANTI_TAMBALEO end, set = function(v) GH.ANTI_TAMBALEO = v end },
 	{ id = "ACEL_VERTICAL_FRENAR_SOSTENIENDO", nombre = "Freno de subida (Space mantenido)", tipo = "number", min = 0.5, max = 100,
@@ -741,6 +775,7 @@ function GH.GiroApagar()
 	end
 
 	GH.gyroYaw = nil
+	GH.gyroPitch = nil
 
 	if GH.autoRotatePrev then
 		GH.autoRotatePrev = false
@@ -954,35 +989,26 @@ function GH.ActualizarGiro(dt)
 
 	local cur = GH.gyroYaw
 
-	-- v12: direccion horizontal para el yaw. Si la mira/dash es casi vertical, la parte horizontal es ~0 y antes
-	-- el cuerpo simplemente dejaba de girar. Ahora se usa el yaw de la camara (con su UpVector si mira recto
-	-- arriba/abajo) para seguir obedeciendo.
+	-- v12: yaw. Fuera de impulsos se usa la direccion horizontal suavizada de la mira (estable, sin saltos en el cenit).
+	-- En dash/agarre se usa la direccion del impulso; si es casi vertical, se mantiene el yaw de la mira.
 	local yx, yz = dir.X, dir.Z
+	local impulso = mega.agarre ~= nil or tick() < dash.fin
 
-	if yx * yx + yz * yz < 0.04 then
-		local cam = workspace.CurrentCamera
+	if not impulso or (yx * yx + yz * yz) < 0.04 then
+		local yv = GH.yawSuave
 
-		if cam then
-			local cl, cu = cam.CFrame.LookVector, cam.CFrame.UpVector
-			local f = Vector3.new(cl.X, 0, cl.Z)
-
-			if f.Magnitude < 0.2 then
-				f = Vector3.new(cu.X, 0, cu.Z) * (cl.Y > 0 and -1 or 1)
-			end
-
-			if f.Magnitude > 0.01 then
-				f = f.Unit
-				yx, yz = f.X, f.Z
-			end
+		if yv then
+			yx, yz = yv.X, yv.Z
 		end
 	end
+
+	local d = math.clamp(dt, 1 / 240, 0.1)
 
 	if math.sqrt(yx * yx + yz * yz) > 0.05 then
 		local ty = math.atan2(-yx, -yz)
 		local diff = (ty - cur + math.pi) % (2 * math.pi) - math.pi
 		local rate = rapido and (GH.GIRO_RATE * 0.67) or GH.GIRO_RATE
 		local maxR = rapido and (GH.GIRO_MAX * 0.65) or GH.GIRO_MAX
-		local d = math.clamp(dt, 1 / 240, 0.1)
 		local k = 1 - math.exp(-rate * d)
 		local lim = maxR * d
 
@@ -991,16 +1017,36 @@ function GH.ActualizarGiro(dt)
 
 	GH.gyroYaw = cur
 
+	-- v12: inclinacion arriba/abajo (pitch). Antes el cuerpo solo giraba izquierda/derecha. Ahora sigue la
+	-- inclinacion de la mira (o del impulso): picada = cabeza hacia abajo, subida = hacia arriba. Con el mega turbo
+	-- vertical el cuerpo se mantiene recto.
+	local pitchObj = 0
+
+	if GH.INCLINAR_PITCH and not GH.megaUp.activo and dir.Magnitude > 1e-3 then
+		pitchObj = math.asin(math.clamp(dir.Unit.Y, -1, 1)) * GH.INCLINACION_PITCH
+	end
+
+	local maxI = math.rad(GH.INCLINACION_MAX)
+
+	pitchObj = math.clamp(pitchObj, -maxI, maxI)
+
+	if not GH.gyroPitch or GH.gyroPitch ~= GH.gyroPitch then
+		GH.gyroPitch = 0
+	end
+
+	GH.gyroPitch = GH.gyroPitch + (pitchObj - GH.gyroPitch) * (1 - math.exp(-GH.INCLINACION_RATE * d))
+
 	if cur == cur then
-		-- v12: red de seguridad anti-volteo. El HumanoidRootPart SIEMPRE debe estar vertical (la inclinacion
-		-- visual de las poses va por RootJoint.C0). Si se inclino mas de ~30 grados (el "giro de rombo"), se
-		-- endereza al instante y se anula el giro residual.
-		if rootPart.CFrame.UpVector.Y < 0.86 then
+		local objetivo = CFrame.Angles(0, cur, 0) * CFrame.Angles(GH.gyroPitch, 0, 0)
+
+		-- red de seguridad anti-volteo: si el cuerpo se alejo mas de ~60 grados de la orientacion objetivo
+		-- (el "giro de rombo"), se endereza al instante y se anula el giro residual.
+		if rootPart.CFrame.UpVector:Dot(objetivo.UpVector) < 0.5 then
 			rootPart.AssemblyAngularVelocity = Vector3.zero
-			rootPart.CFrame = CFrame.new(rootPart.Position) * CFrame.Angles(0, cur, 0)
+			rootPart.CFrame = CFrame.new(rootPart.Position) * objetivo
 		end
 
-		g.CFrame = CFrame.Angles(0, cur, 0)
+		g.CFrame = objetivo
 	end
 end
 
@@ -1019,11 +1065,21 @@ function GH.EstabilizarCuerpo()
 		end)
 	end
 
-	local av = rootPart.AssemblyAngularVelocity
+	-- v12: ya no se anula la velocidad angular X/Z: el AlignOrientation mantiene la orientacion y anularla
+	-- impediria inclinar el cuerpo arriba/abajo.
+end
 
-	if EsFinito(av) and (math.abs(av.X) > 0.02 or math.abs(av.Z) > 0.02) then
-		rootPart.AssemblyAngularVelocity = Vector3.new(0, av.Y, 0)
-	end
+-- v12: inercia tras el dash. El impulso conservaba su componente vertical (p. ej. un dash apuntando un poco hacia
+-- abajo) y el personaje seguia bajando "porque si". Ahora solo se conserva la inercia horizontal; la vertical se
+-- lleva rapido a 0 (o a la sustentacion si mantienes Space).
+function GH.FrenarInercia(vel, aI, dt)
+	local nh = AcercarVector(Vector3.new(vel.X, 0, vel.Z), Vector3.zero, aI * dt)
+	local objY = isHoldingSpace and VELOCIDAD_SUSTENTACION or VELOCIDAD_CAIDA_PLANEO
+	local dy = objY - vel.Y
+	local paso = GH.ACEL_VERTICAL_INERCIA * dt
+	local ny = math.abs(dy) <= paso and objY or vel.Y + math.sign(dy) * paso
+
+	return Vector3.new(nh.X, ny, nh.Z)
 end
 
 local function ActualizarFuerzas()
@@ -1115,7 +1171,7 @@ local function ActualizarFuerzas()
 	end
 
 	local escribiendo = UserInputService:GetFocusedTextBox() ~= nil
-	local boost = not escribiendo and UserInputService:IsKeyDown(Enum.KeyCode.LeftShift)
+	local boost = false -- v12: mecanica de Shift eliminada (solo quedan los dash)
 	local mult = boost and VELOCIDAD_BOOST or 1
 
 	local ahora = tick()
@@ -1132,28 +1188,52 @@ local function ActualizarFuerzas()
 
 	local cam = workspace.CurrentCamera
 	local look = (cam and GH.DireccionMira(cam)) or rootPart.CFrame.LookVector
-	local plano = Vector3.new(look.X, 0, look.Z)
 
-	if plano.Magnitude < 0.01 then
-		local rl = rootPart.CFrame.LookVector
+	-- v12: las TECLAS se leen respecto a la camara (W = "hacia adelante" de tu pantalla)...
+	local camF = cam and AdelanteHorizontalCamara(cam) or Vector3.new(look.X, 0, look.Z)
 
-		plano = Vector3.new(rl.X, 0, rl.Z)
+	camF = camF.Magnitude > 0.01 and camF.Unit or Vector3.zAxis
+
+	local camR = Vector3.new(camF.Z, 0, -camF.X)
+
+	local f = conInput and moveDir:Dot(camF) or 0
+	local s = conInput and moveDir:Dot(camR) or 0
+
+	-- ...pero el MOVIMIENTO sale hacia donde apunta el CUERPO (mismo yaw e inclinacion que el gyro). Antes el
+	-- movimiento ignoraba el desplazamiento del cursor y la inclinacion real del cuerpo.
+	local plano
+
+	if GH.gyroYaw and GH.gyroYaw == GH.gyroYaw then
+		plano = Vector3.new(-math.sin(GH.gyroYaw), 0, -math.cos(GH.gyroYaw))
+	else
+		plano = Vector3.new(look.X, 0, look.Z)
+
+		if plano.Magnitude < 0.01 then
+			local rl = rootPart.CFrame.LookVector
+
+			plano = Vector3.new(rl.X, 0, rl.Z)
+		end
+
+		plano = plano.Magnitude > 0.01 and plano.Unit or Vector3.zAxis
 	end
-
-	plano = plano.Magnitude > 0.01 and plano.Unit or Vector3.zAxis
 
 	local derecha = Vector3.new(plano.Z, 0, -plano.X)
 	local adelante = plano
 
 	if CONTROL_VERTICAL_CON_CAMARA then
-		local pitch = math.asin(math.clamp(look.Y, -1, 1))
-		local util = math.max(math.abs(pitch) - math.rad(PITCH_ZONA_MUERTA), 0) * math.sign(pitch)
+		local pitch
 
-		adelante = plano * math.cos(util) + Vector3.new(0, math.sin(util), 0)
+		if GH.INCLINAR_PITCH and GH.gyroPitch and GH.gyroPitch == GH.gyroPitch then
+			-- inclinacion real del cuerpo
+			pitch = GH.gyroPitch
+		else
+			local pm = math.asin(math.clamp(look.Y, -1, 1))
+
+			pitch = math.max(math.abs(pm) - math.rad(PITCH_ZONA_MUERTA), 0) * math.sign(pm)
+		end
+
+		adelante = plano * math.cos(pitch) + Vector3.new(0, math.sin(pitch), 0)
 	end
-
-	local f = conInput and moveDir:Dot(plano) or 0
-	local s = conInput and moveDir:Dot(derecha) or 0
 
 	vuelo.f, vuelo.s = f, s
 
@@ -1202,8 +1282,8 @@ local function ActualizarFuerzas()
 		elseif ahora < dash.inerciaFin then
 			local aI = GH.ACEL_INERCIA_DASH + rap * GH.INERCIA_ARRASTRE
 
-			nuevaVel = AcercarVector(vel, Vector3.zero, aI * dt)
-			aUsada = aI
+			nuevaVel = GH.FrenarInercia(vel, aI, dt)
+			aUsada = math.max(aI, GH.ACEL_VERTICAL_INERCIA)
 		else
 			local objY = isHoldingSpace and VELOCIDAD_SUSTENTACION or VELOCIDAD_CAIDA_PLANEO
 			local objetivo = Vector3.new(0, objY, 0)
@@ -1267,8 +1347,8 @@ local function ActualizarFuerzas()
 			if ahora < dash.inerciaFin then
 				local aI = GH.ACEL_INERCIA_DASH + rap * GH.INERCIA_ARRASTRE
 
-				nuevaVel = AcercarVector(vel, Vector3.zero, aI * dt)
-				aUsada = aI
+				nuevaVel = GH.FrenarInercia(vel, aI, dt)
+				aUsada = math.max(aI, GH.ACEL_VERTICAL_INERCIA)
 			else
 				local velH = Vector3.new(vel.X, 0, vel.Z)
 				local aH = ACEL_FRENADO + velH.Magnitude * FRENADO_ARRASTRE
@@ -3790,7 +3870,7 @@ function Pose.Actualizar(dt)
 	local bajando = not escribiendo
 		and (UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) or UserInputService:IsKeyDown(Enum.KeyCode.RightControl))
 	local mueve = conInput or subiendo or bajando
-	local shift = not escribiendo and UserInputService:IsKeyDown(Enum.KeyCode.LeftShift)
+	local shift = false -- v12: mecanica de Shift eliminada
 
 	if shift and (mueve or not POSE_TURBO_SOLO_MOVIENDO) then
 		P.turboOn = true
@@ -4600,7 +4680,7 @@ local function AterrizajeEpico(char, altura, conAnimacion, velocidad)
 
 		if kc == Enum.KeyCode.W or kc == Enum.KeyCode.A or kc == Enum.KeyCode.S or kc == Enum.KeyCode.D
 			or kc == Enum.KeyCode.Space or kc == Enum.KeyCode.Q or kc == Enum.KeyCode.F
-			or kc == Enum.KeyCode.LeftShift or kc == Enum.KeyCode.LeftControl
+			or kc == Enum.KeyCode.LeftControl
 			or input.UserInputType == Enum.UserInputType.MouseButton1
 			or input.UserInputType == Enum.UserInputType.Touch then
 
@@ -5317,10 +5397,8 @@ function IniciarDash(tipo)
 	dash.y0 = rootPart.Position.Y
 	dash.ult = ahora
 	dash.dur = math.max(duracion, 0.2)
-	-- v12: velocidad de salida DINAMICA. Nunca queda por debajo de la velocidad de crucero actual (con boost si
-	-- Shift esta pulsado) ni de una fraccion de la velocidad de entrada, asi el dash no termina mas lento que volar.
+	-- v12: velocidad de salida DINAMICA. Nunca queda por debajo de la velocidad de crucero actual ni de una fraccion de la velocidad de entrada, asi el dash no termina mas lento que volar.
 	local crucero = VELOCIDAD_VUELO
-		* ((UserInputService:GetFocusedTextBox() == nil and UserInputService:IsKeyDown(Enum.KeyCode.LeftShift)) and VELOCIDAD_BOOST or 1)
 	local entrada = rootPart.AssemblyLinearVelocity.Magnitude
 	local vSalida = math.max(
 		GH.VELOCIDAD_SALIDA_DASH,
