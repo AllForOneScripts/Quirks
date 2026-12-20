@@ -1,11 +1,3 @@
--- Gravattack v21 (sobre v20: dash adelante/atras/laterales con +25% de potencia, ajustable con GH.POTENCIA_DASH)
--- Gravattack v20 (sobre v19: bloqueo con F portado de Fly: misma animacion y mismo comportamiento de respiracion)
--- Gravattack v19 (sobre v18: optimizacion de rendimiento: escrituras a constraints solo si cambian, viento y estelas
--- mas baratos, guardian mas liviano y perfilador eliminado)
--- Gravattack v16 (sobre v15: inclinacion del cuerpo con el cursor, direccion de vuelo mas pulida y dash lateral con la pose lateral sostenida)
--- Gravattack v12 (sobre v11: giro estable con AlignOrientation + anti-volteo, viento desde el cuerpo, dash sin frenazo final)
--- Gravattack v11: dash con control lateral, el vuelo solo se apaga con la tecla de vuelo,
--- mega turbo hacia arriba estilo Fly (mantener Space) y anti-tambaleo.
 local M = {}
 
 local Players = game:GetService("Players")
@@ -1010,7 +1002,9 @@ local function EncenderFuerzas()
 end
 
 function GH.DashLateralActivo()
-	return mega.agarre == nil and tick() < dash.fin and (dash.tipo == "izq" or dash.tipo == "der")
+	-- v22: el dash hacia atras tambien cuenta: el cuerpo sigue mirando hacia adelante (como en Fly) en vez de girar 180 grados
+	return mega.agarre == nil and tick() < dash.fin
+		and (dash.tipo == "izq" or dash.tipo == "der" or dash.tipo == "atras")
 end
 
 function GH.ActualizarGiro(dt)
@@ -3002,6 +2996,8 @@ local POSE_IDS = {
 	sq_anim = "rbxassetid://82718659527221",
 	dq_anim = "rbxassetid://93831708296422",
 	bloqueo = "rbxassetid://107456513",
+	-- v22: pose base de "volado" (la misma que Fly mantiene siempre activa bajo los dash sq/dq). Solo se usa durante el dash.
+	levitacion = "rbxassetid://313762630",
 }
 
 local POSE_SOLAPE = 0.3
@@ -3601,6 +3597,8 @@ local function PCambiarModo(nuevo)
 
 	P.modo = nuevo
 
+	PParar(T.lev, 0.2)
+
 	if nuevo == "normal" then
 		PParar(T.tp, 0.3)
 		PParar(T.mp, 0.3)
@@ -3732,6 +3730,7 @@ function Pose.Cargar()
 	T.sq = PTrack(POSE_IDS.sq_anim, A4, false)
 	T.dq = PTrack(POSE_IDS.dq_anim, A4, false)
 	T.bl = PTrack(POSE_IDS.bloqueo, A4, true)
+	T.lev = PTrack(POSE_IDS.levitacion, A4, true)
 
 	if T.bl then
 		pcall(function()
@@ -3986,6 +3985,18 @@ function Pose.DashAnim(tipo)
 	PPararNormal(GH.FADE_DASH)
 	PParar(T.tp, GH.FADE_DASH)
 
+	-- v22: igual que Fly (playDashAnim deja la levitacion sonando): las pistas sq/dq no cubren todo el cuerpo, y sin una
+	-- pose base debajo el resto del cuerpo se quedaba rigido durante el dash
+	if T.lev then
+		pcall(function()
+			if not T.lev.IsPlaying then
+				T.lev:Play(GH.FADE_DASH, 1, 0.8)
+			else
+				T.lev:AdjustSpeed(0.8)
+			end
+		end)
+	end
+
 	P.dashTrack = t
 	P.dashInicio = tick()
 	P.pausaDash = true
@@ -4207,6 +4218,8 @@ function Pose.Actualizar(dt)
 			P.pausaDash = false
 			P.dashTrack = nil
 			P.sigAplicada = nil
+
+			PParar(P.t.lev, 0.2)
 
 			PMarcarFundido(0.15)
 		end
