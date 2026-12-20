@@ -1,3 +1,4 @@
+-- Gravattack v16 (sobre v15: inclinacion del cuerpo con el cursor, direccion de vuelo mas pulida y dash lateral con la pose lateral sostenida)
 -- Gravattack v12 (sobre v11: giro estable con AlignOrientation + anti-volteo, viento desde el cuerpo, dash sin frenazo final)
 -- Gravattack v11: dash con control lateral, el vuelo solo se apaga con la tecla de vuelo,
 -- mega turbo hacia arriba estilo Fly (mantener Space) y anti-tambaleo.
@@ -192,7 +193,7 @@ local GH = {
 	INERCIA_ARRASTRE = 1.0,           -- v12: antes 1.7 (frenaba demasiado fuerte al terminar el dash sin teclas)
 	VEL_SUBIR = 220,                  -- velocidad vertical al mantener Space (studs/s)
 	VEL_BAJAR = 300,                  -- velocidad vertical al mantener Ctrl (studs/s)
-	AIM_PITCH_CURSOR = false,         -- false: el pitch sale de la camara (se puede subir/bajar sin shiftlock)
+	AIM_PITCH_CURSOR = true,          -- v16: true = el pitch (y la inclinacion del cuerpo) siguen el cursor; false = solo la camara
 	AIM_YAW_OFFSET_MAX = 60,          -- v12: maximo giro (grados) del cuerpo hacia el cursor respecto a la camara
 	INCLINAR_PITCH = true,            -- v12: el cuerpo se inclina arriba/abajo siguiendo la mira (antes solo giraba izq/der)
 	INCLINACION_PITCH = 1.0,          -- v12: cuanto de la inclinacion de la mira se aplica al cuerpo (0..1)
@@ -207,6 +208,8 @@ local GH = {
 	GIRO_MAX = 40,
 	gyro = nil,
 	gyroYaw = nil,
+	PITCH_MOV_RATE = 60,              -- v16: suavizado del pitch que usa el MOVIMIENTO (el cuerpo conserva INCLINACION_RATE)
+	pitchMov = nil,
 	autoRotatePrev = false,
 	aimSuave = nil,
 	holdTimer = 0,
@@ -461,6 +464,7 @@ function GH.MiraCruda(cam)
 	local look = cam.CFrame.LookVector
 	local fwd = AdelanteHorizontalCamara(cam)
 	local off, offV = 0, 0
+	local rayY
 
 	if GH.AIM_MOUSE and UserInputService.MouseEnabled
 		and UserInputService.MouseBehavior ~= Enum.MouseBehavior.LockCenter then
@@ -478,6 +482,14 @@ function GH.MiraCruda(cam)
 
 			off = math.clamp(math.atan(nx * t), -maxO, maxO)
 			offV = math.atan(ny * t)
+
+			local okR, ray = pcall(function()
+				return cam:ViewportPointToRay(math.clamp(m.X, 0, vp.X), math.clamp(m.Y, 0, vp.Y))
+			end)
+
+			if okR and ray and ray.Direction.Magnitude > 0.01 then
+				rayY = ray.Direction.Unit.Y
+			end
 		end
 	end
 
@@ -488,7 +500,12 @@ function GH.MiraCruda(cam)
 	local pitch = math.atan2(look.Y, planoLook)
 
 	if GH.AIM_PITCH_CURSOR then
-		pitch = pitch - offV
+		-- v16: pitch exacto del rayo que pasa por el cursor (con shiftlock el cursor esta al centro = camara)
+		if rayY then
+			pitch = math.asin(math.clamp(rayY, -1, 1))
+		else
+			pitch = pitch - offV
+		end
 	end
 
 	local maxP = math.rad(GH.AIM_PITCH_MAX)
@@ -776,6 +793,7 @@ function GH.GiroApagar()
 
 	GH.gyroYaw = nil
 	GH.gyroPitch = nil
+	GH.pitchMov = nil
 
 	if GH.autoRotatePrev then
 		GH.autoRotatePrev = false
@@ -1036,6 +1054,14 @@ function GH.ActualizarGiro(dt)
 
 	GH.gyroPitch = GH.gyroPitch + (pitchObj - GH.gyroPitch) * (1 - math.exp(-GH.INCLINACION_RATE * d))
 
+	-- v16: el movimiento usa su propio pitch, casi instantaneo. Antes seguia al pitch visual del cuerpo (suavizado
+	-- lento) y por eso al pasar de picada a subida seguias bajando un momento.
+	if not GH.pitchMov or GH.pitchMov ~= GH.pitchMov then
+		GH.pitchMov = pitchObj
+	end
+
+	GH.pitchMov = GH.pitchMov + (pitchObj - GH.pitchMov) * (1 - math.exp(-GH.PITCH_MOV_RATE * d))
+
 	if cur == cur then
 		local objetivo = CFrame.Angles(0, cur, 0) * CFrame.Angles(GH.gyroPitch, 0, 0)
 
@@ -1223,9 +1249,11 @@ local function ActualizarFuerzas()
 	if CONTROL_VERTICAL_CON_CAMARA then
 		local pitch
 
-		if GH.INCLINAR_PITCH and GH.gyroPitch and GH.gyroPitch == GH.gyroPitch then
-			-- inclinacion real del cuerpo
-			pitch = GH.gyroPitch
+		local pm2 = GH.pitchMov or GH.gyroPitch
+
+		if GH.INCLINAR_PITCH and pm2 and pm2 == pm2 then
+			-- inclinacion del cuerpo (v16: version rapida para el movimiento)
+			pitch = pm2
 		else
 			local pm = math.asin(math.clamp(look.Y, -1, 1))
 
@@ -1273,9 +1301,15 @@ local function ActualizarFuerzas()
 			local alineado = rap > 1 and vel.Unit:Dot(vObj.Unit) or 1
 
 			if rap > vObj.Magnitude + 1 and alineado > 0.5 then
-				-- venia mas rapido (tras un impulso): se recorta suave, sin frenazo
-				nuevaVel = AcercarVector(vel, vObj, ACEL_EXCESO_VELOCIDAD * dt)
-				aUsada = ACEL_EXCESO_VELOCIDAD
+				-- venia mas rapido (tras un impulso): el EXCESO de rapidez se recorta suave (sin frenazo), pero la
+				-- DIRECCION sigue tu mira al instante. Antes tambien la direccion cambiaba a ACEL_EXCESO_VELOCIDAD y
+				-- tardaba ~1 s en girar (seguias bajando aunque ya apuntaras arriba).
+				local dirNueva = vel.Unit:Lerp(vObj.Unit, suavizado)
+
+				dirNueva = dirNueva.Magnitude > 0.01 and dirNueva.Unit or vObj.Unit
+
+				nuevaVel = dirNueva * math.max(vObj.Magnitude, rap - ACEL_EXCESO_VELOCIDAD * dt)
+				aUsada = nil
 			else
 				nuevaVel = vel:Lerp(vObj, suavizado)
 			end
@@ -3872,6 +3906,16 @@ function Pose.Actualizar(dt)
 	local mueve = conInput or subiendo or bajando
 	local shift = false -- v12: mecanica de Shift eliminada
 
+	-- v16: dash lateral = la pose lateral normal (izq/der) mantenida mientras dura el dash. Se fuerzan las teclas de la pose
+	-- (solo A o solo D) y el resto del sistema de poses actua como si las mantuvieras. Un dash delantero (modo mega) o
+	-- trasero (DashAnim) la interrumpe solo, porque cambian el modo / detienen las pistas normales.
+	if mega.activo and mega.agarre == nil and ahora < dash.fin and (dash.tipo == "izq" or dash.tipo == "der") then
+		kw, ks = false, false
+		ka = dash.tipo == "izq"
+		kd = dash.tipo == "der"
+		mueve = true
+	end
+
 	if shift and (mueve or not POSE_TURBO_SOLO_MOVIENDO) then
 		P.turboOn = true
 		P.turboSalida = nil
@@ -3885,7 +3929,7 @@ function Pose.Actualizar(dt)
 	end
 
 	local poseMega = mega.agarre ~= nil or (mega.activo and dash.tipo == "adelante")
-	local dashLateral = mega.activo and mega.agarre == nil and dash.tipo ~= "adelante"
+	local dashLateral = mega.activo and mega.agarre == nil and dash.tipo == "atras"
 	local poseSubida = GH.megaUp.activo
 	local modo = poseMega and "mega" or (poseSubida and "megaup" or (P.turboOn and "turbo" or "normal"))
 
@@ -5366,7 +5410,11 @@ function IniciarDash(tipo)
 
 	local ahora = tick()
 
-	if ahora < dash.listo then
+	-- v16: un dash lateral en curso se puede interrumpir YA con un dash delantero o trasero (sin esperar el enfriamiento)
+	local interrumpeLateral = mega.activo and (dash.tipo == "izq" or dash.tipo == "der")
+		and (tipo == "adelante" or tipo == "atras") and ahora < dash.fin
+
+	if ahora < dash.listo and not interrumpeLateral then
 
 		dash.buffer = ahora + BUFFER_DASH
 		dash.bufferTipo = tipo
