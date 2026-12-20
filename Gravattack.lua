@@ -1,3 +1,5 @@
+-- Gravattack v19 (sobre v18: optimizacion de rendimiento: escrituras a constraints solo si cambian, viento y estelas
+-- mas baratos, guardian mas liviano y perfilador eliminado)
 -- Gravattack v16 (sobre v15: inclinacion del cuerpo con el cursor, direccion de vuelo mas pulida y dash lateral con la pose lateral sostenida)
 -- Gravattack v12 (sobre v11: giro estable con AlignOrientation + anti-volteo, viento desde el cuerpo, dash sin frenazo final)
 -- Gravattack v11: dash con control lateral, el vuelo solo se apaga con la tecla de vuelo,
@@ -92,7 +94,7 @@ local DELTA_V_REF = (POTENCIA_ASCENSO + 1) * ALTURA_DESPEGUE / TIEMPO_ASCENSO_DE
 local VIENTO_ACTIVO = true
 local VIENTO_VEL_MIN = 6
 local VIENTO_VEL_MAX = 240
-local VIENTO_RAYAS = 4 -- v16: antes 8 (cada Trail se reconstruye cada frame)
+local VIENTO_RAYAS = 3 -- v19: antes 4 (v16: 8). Cada Trail se reconstruye cada frame y a velocidad de picada es lo que mas pesa
 local VIENTO_VIDA = 0.3
 local VIENTO_LARGO_MAX = 28
 local DURACION_IMPACTO = 0.3
@@ -479,11 +481,10 @@ function GH.MiraCruda(cam)
 
 	if GH.AIM_MOUSE and UserInputService.MouseEnabled
 		and UserInputService.MouseBehavior ~= Enum.MouseBehavior.LockCenter then
-		local ok, m = pcall(UserInputService.GetMouseLocation, UserInputService)
-
+		local m = UserInputService:GetMouseLocation()
 		local vp = cam.ViewportSize
 
-		if ok and m and vp.X > 1 and vp.Y > 1 then
+		if m and vp.X > 1 and vp.Y > 1 then
 			local t = math.tan(math.rad(cam.FieldOfView) / 2)
 			local nx = (math.clamp(m.X, 0, vp.X) - vp.X / 2) / (vp.Y / 2)
 			local ny = (math.clamp(m.Y, 0, vp.Y) - vp.Y / 2) / (vp.Y / 2)
@@ -492,9 +493,9 @@ function GH.MiraCruda(cam)
 			off = math.clamp(math.atan(nx * t), -maxO, maxO)
 			offV = math.atan(ny * t)
 
-			local okR, ray = pcall(cam.ViewportPointToRay, cam, math.clamp(m.X, 0, vp.X), math.clamp(m.Y, 0, vp.Y))
+			local ray = cam:ViewportPointToRay(math.clamp(m.X, 0, vp.X), math.clamp(m.Y, 0, vp.Y))
 
-			if okR and ray and ray.Direction.Magnitude > 0.01 then
+			if ray and ray.Direction.Magnitude > 0.01 then
 				rayY = ray.Direction.Unit.Y
 			end
 		end
@@ -810,6 +811,7 @@ function GH.GiroApagar()
 	GH.gyroYaw = nil
 	GH.gyroPitch = nil
 	GH.pitchMov = nil
+	GH.gUY = nil
 
 	if GH.autoRotatePrev then
 		GH.autoRotatePrev = false
@@ -838,6 +840,8 @@ function GH.CrearGiro()
 		GH.giroAttach = nil
 	end
 
+	GH.gUY = nil
+
 	local att = Instance.new("Attachment")
 	att.Name = "AFO_GiroAttach"
 	att.Parent = rootPart
@@ -858,6 +862,8 @@ function GH.CrearGiro()
 	GH.giroAttach = att
 	GH.gyro = g
 end
+
+GH.fc = {} -- v19: cache de las ultimas escrituras a las fuerzas (se invalida al crear/apagar/encender)
 
 local function DestruirFuerzas()
 	GH.GiroApagar()
@@ -886,6 +892,7 @@ end
 
 local function CrearFuerzas()
 	DestruirFuerzas()
+	GH.fc = {}
 	if not rootPart then return end
 
 	fuerzaAttach = Instance.new("Attachment")
@@ -949,6 +956,7 @@ local function RestaurarEstadosSuelo()
 end
 
 local function ApagarFuerzas()
+	GH.fc = {}
 	RestaurarEstadosSuelo()
 	GH.GiroApagar()
 
@@ -964,6 +972,7 @@ local function ApagarFuerzas()
 end
 
 local function EncenderFuerzas()
+	GH.fc = {}
 	BloquearEstadosSuelo()
 	if not fuerzaVel or not antiGravedad then return end
 
@@ -997,8 +1006,14 @@ function GH.ActualizarGiro(dt)
 		end)
 	end
 
-	g.Enabled = true
-	g.Responsiveness = GH.GYRO_RESPUESTA
+	if not g.Enabled then
+		g.Enabled = true
+		GH.gUY = nil
+	end
+
+	if g.Responsiveness ~= GH.GYRO_RESPUESTA then
+		g.Responsiveness = GH.GYRO_RESPUESTA
+	end
 
 	local dir
 	local rapido = false
@@ -1092,9 +1107,14 @@ function GH.ActualizarGiro(dt)
 		if rootPart.CFrame.UpVector:Dot(objetivo.UpVector) < 0.5 then
 			rootPart.AssemblyAngularVelocity = Vector3.zero
 			rootPart.CFrame = CFrame.new(rootPart.Position) * objetivo
+			GH.gUY = nil
 		end
 
-		g.CFrame = objetivo
+		-- v19: el constraint solo se actualiza si la orientacion objetivo cambio (> 0.01 grados)
+		if not GH.gUY or math.abs(cur - GH.gUY) > 2e-4 or math.abs(GH.gyroPitch - GH.gUP) > 2e-4 then
+			GH.gUY, GH.gUP = cur, GH.gyroPitch
+			g.CFrame = objetivo
+		end
 	end
 end
 
@@ -1103,10 +1123,16 @@ end
 -- generaba un par que hacia balancear al personaje. Se mueve el attachment al centro de masa del ensamble
 -- (igual que BodyVelocity en Fly) y se anula el balanceo en X/Z; el giro (yaw) lo sigue llevando el BodyGyro.
 function GH.EstabilizarCuerpo()
+	local tCom = os.clock()
+
+	if GH.comT and tCom - GH.comT < 0.1 then return end
+
+	GH.comT = tCom
+
 	local com = rootPart.AssemblyCenterOfMass
 
 	if com and EsFinito(com) and fuerzaAttach and fuerzaAttach.Parent == rootPart
-		and (not GH.comUlt or (com - GH.comUlt).Magnitude > 0.03) then
+		and (not GH.comUlt or (com - GH.comUlt).Magnitude > 0.1) then
 		GH.comUlt = com
 		fuerzaAttach.WorldPosition = com
 	end
@@ -1126,6 +1152,37 @@ function GH.FrenarInercia(vel, aI, dt)
 	local ny = math.abs(dy) <= paso and objY or vel.Y + math.sign(dy) * paso
 
 	return Vector3.new(nh.X, ny, nh.Z)
+end
+
+-- v19: las propiedades de un constraint solo se escriben si cambiaron de verdad (escribir cada frame obliga al motor
+-- de fisica a recalcular el ensamble aunque el valor sea casi identico).
+local function EscribirVelocidad(v, fMax)
+	local c = GH.fc
+
+	if c.obj ~= fuerzaVel then
+		c.obj, c.vel, c.fmax = fuerzaVel, nil, nil
+	end
+
+	if not c.vel or (v - c.vel).Magnitude > 0.05 then
+		c.vel = v
+		fuerzaVel.VectorVelocity = v
+	end
+
+	if not c.fmax or math.abs(fMax - c.fmax) > c.fmax * 0.05 then
+		c.fmax = fMax
+		fuerzaVel.MaxAxesForce = Vector3.new(fMax, fMax, fMax)
+	end
+end
+
+local function MasaEnsamble()
+	local c = GH.fc
+	local ahora = os.clock()
+
+	if c.masaRaiz ~= rootPart or not c.masaT or ahora - c.masaT > 0.5 then
+		c.masaRaiz, c.masaT, c.masa = rootPart, ahora, rootPart.AssemblyMass
+	end
+
+	return c.masa
 end
 
 local function ActualizarFuerzas()
@@ -1153,8 +1210,14 @@ local function ActualizarFuerzas()
 		GH.EstabilizarCuerpo()
 	end
 
-	local masa = rootPart.AssemblyMass
-	antiGravedad.Force = Vector3.new(0, masa * workspace.Gravity, 0)
+	local masa = MasaEnsamble()
+	local fAnti = masa * workspace.Gravity
+	local cf = GH.fc
+
+	if cf.antiObj ~= antiGravedad or cf.fAnti ~= fAnti then
+		cf.antiObj, cf.fAnti = antiGravedad, fAnti
+		antiGravedad.Force = Vector3.new(0, fAnti, 0)
+	end
 
 	local moveDir = humanoid.MoveDirection
 	local conInput = moveDir.Magnitude > 0.05
@@ -1162,8 +1225,7 @@ local function ActualizarFuerzas()
 
 	if mega.agarre then
 		vuelo.ult = tick()
-		fuerzaVel.VectorVelocity = mega.agarre.vel
-		fuerzaVel.MaxAxesForce = Vector3.new(masa * ACEL_DASH, masa * ACEL_DASH, masa * ACEL_DASH)
+		EscribirVelocidad(mega.agarre.vel, masa * ACEL_DASH)
 		return
 	end
 
@@ -1211,8 +1273,7 @@ local function ActualizarFuerzas()
 		-- reiniciaba rampa/deseo (arranque lento justo al terminar el dash)
 		vuelo.ult = ahora
 
-		fuerzaVel.VectorVelocity = vDash
-		fuerzaVel.MaxAxesForce = Vector3.new(masa * ACEL_DASH, masa * ACEL_DASH, masa * ACEL_DASH)
+		EscribirVelocidad(vDash, masa * ACEL_DASH)
 		return
 	end
 
@@ -1443,8 +1504,7 @@ local function ActualizarFuerzas()
 
 	local fMax = masa * aUsada * 2
 
-	fuerzaVel.VectorVelocity = nuevaVel
-	fuerzaVel.MaxAxesForce = Vector3.new(fMax, fMax, fMax)
+	EscribirVelocidad(nuevaVel, fMax)
 end
 
 local FX = {}
@@ -2130,6 +2190,8 @@ do
 		E.AuraEn(pos, 50, 170 * esc * fuerza, 0.18, 0.65 * fuerza, IDS_MEGA.shock)
 	end
 
+	E.poolEstelas = {}
+
 	function E.CrearEstela(dir)
 		local cam = workspace.CurrentCamera
 
@@ -2147,35 +2209,46 @@ do
 		derecha = derecha.Magnitude < 0.01 and Vector3.xAxis or derecha.Unit
 		local mira = derecha:Cross(arriba).Unit
 
-		local parte = Instance.new("Part")
-		parte.Name = "EstelaImpulso"
-		parte.Anchored = true
-		parte.CanCollide = false
-		parte.CanQuery = false
-		parte.CanTouch = false
-		parte.CastShadow = false
-		parte.Transparency = 1
-		parte.Size = Vector3.new(0.14, 6, 0.1)
-		parte.CFrame = CFrame.fromMatrix(pos, derecha, arriba, mira)
-		parte.Parent = carpeta
+		-- v19: las estelas se reciclan (antes: Part + SurfaceGui + ImageLabel nuevos cada 0.09 s durante el dash)
+		local e = table.remove(E.poolEstelas)
+		local parte, img
 
-		local sg = Instance.new("SurfaceGui")
-		sg.Adornee = parte
-		sg.Face = Enum.NormalId.Front
-		sg.AlwaysOnTop = false
-		sg.LightInfluence = 0
-		sg.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
-		sg.PixelsPerStud = 50
-		sg.Parent = parte
+		if e then
+			parte, img = e.parte, e.img
+		else
+			parte = Instance.new("Part")
+			parte.Name = "EstelaImpulso"
+			parte.Anchored = true
+			parte.CanCollide = false
+			parte.CanQuery = false
+			parte.CanTouch = false
+			parte.CastShadow = false
+			parte.Transparency = 1
+			parte.Size = Vector3.new(0.14, 6, 0.1)
 
-		local img = Instance.new("ImageLabel")
-		img.Image = FLY_STREAK
-		img.Size = UDim2.new(1, 0, 1, 0)
-		img.BackgroundTransparency = 1
+			local sg = Instance.new("SurfaceGui")
+			sg.Adornee = parte
+			sg.Face = Enum.NormalId.Front
+			sg.AlwaysOnTop = false
+			sg.LightInfluence = 0
+			sg.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+			sg.PixelsPerStud = 50
+			sg.Parent = parte
+
+			img = Instance.new("ImageLabel")
+			img.Image = FLY_STREAK
+			img.Size = UDim2.new(1, 0, 1, 0)
+			img.BackgroundTransparency = 1
+			img.ScaleType = Enum.ScaleType.Fit
+			img.Parent = sg
+
+			e = { parte = parte, img = img }
+		end
+
 		img.ImageColor3 = math.random() < 0.5 and COLOR_AFO or COLOR_AFO_CLARO
 		img.ImageTransparency = 0.25
-		img.ScaleType = Enum.ScaleType.Fit
-		img.Parent = sg
+		parte.CFrame = CFrame.fromMatrix(pos, derecha, arriba, mira)
+		parte.Parent = carpeta
 
 		local FADE = 0.35
 
@@ -2184,9 +2257,16 @@ do
 			{ Position = pos + lejos * 5 }):Play()
 
 		task.delay(FADE + 0.05, function()
-			pcall(function()
-				parte:Destroy()
+			-- si la carpeta ya se destruyo, la parte tambien: el pcall falla y no se recicla
+			local ok = pcall(function()
+				parte.Parent = nil
 			end)
+
+			if ok and #E.poolEstelas < 12 then
+				E.poolEstelas[#E.poolEstelas + 1] = e
+			elseif ok then
+				parte:Destroy()
+			end
 		end)
 	end
 
@@ -2296,7 +2376,9 @@ do
 		local char = PersonajeViento()
 		local valido = v.char == char and #v.rayas > 0
 
-		if valido then
+		if valido and os.clock() - (v.tChk or 0) > 0.5 then
+			v.tChk = os.clock()
+
 			for _, r in ipairs(v.rayas) do
 				if not (r.parte.Parent and r.a0.Parent and r.estela.Parent) then
 					valido = false
@@ -2342,17 +2424,17 @@ do
 
 			local vida = math.min(VIENTO_VIDA * r.vidaMul * (0.35 + 0.65 * k), VIENTO_LARGO_MAX / rapidez)
 
-			if math.abs(r.vida - vida) > 0.012 then
+			if math.abs(r.vida - vida) > 0.03 then
 				r.vida = vida
 				r.estela.Lifetime = vida
 			end
 
-			if math.abs(r.opacidad - opacidad) > 0.03 then
+			if math.abs(r.opacidad - opacidad) > 0.06 then
 				r.opacidad = opacidad
 				r.estela.Transparency = NumberSequence.new(opacidad, 1)
 			end
 
-			if math.abs(r.ancho - ancho) > 0.03 then
+			if math.abs(r.ancho - ancho) > 0.06 then
 				r.ancho = ancho
 				r.estela.WidthScale = NumberSequence.new({
 					NumberSequenceKeypoint.new(0, ancho),
@@ -2746,6 +2828,14 @@ do
 		E.subida.activo = false
 		E.LimpiarViento()
 		E.viento = { rayas = {}, fase = 0 }
+
+		for _, e in ipairs(E.poolEstelas) do
+			pcall(function()
+				e.parte:Destroy()
+			end)
+		end
+
+		E.poolEstelas = {}
 		E.anillosElec = {}
 		E.poolAnillos = {}
 
@@ -4144,6 +4234,14 @@ local function MedirAltura(raiz, char)
 	return math.max(0, origen.Y - res.Position.Y)
 end
 
+local DESFASES_SUELO = {
+	Vector3.new(0, 0, 0),
+	Vector3.new(1.5, 0, 0), Vector3.new(-1.5, 0, 0),
+	Vector3.new(0, 0, 1.5), Vector3.new(0, 0, -1.5),
+	Vector3.new(1, 0, 1), Vector3.new(-1, 0, 1),
+	Vector3.new(1, 0, -1), Vector3.new(-1, 0, -1),
+}
+
 local function BuscarSueloSeguro(raiz, char)
 	if not raiz then return nil end
 
@@ -4151,13 +4249,7 @@ local function BuscarSueloSeguro(raiz, char)
 	rp.FilterType = Enum.RaycastFilterType.Exclude
 	rp.FilterDescendantsInstances = { char }
 
-	local desfases = {
-		Vector3.new(0, 0, 0),
-		Vector3.new(1.5, 0, 0), Vector3.new(-1.5, 0, 0),
-		Vector3.new(0, 0, 1.5), Vector3.new(0, 0, -1.5),
-		Vector3.new(1, 0, 1), Vector3.new(-1, 0, 1),
-		Vector3.new(1, 0, -1), Vector3.new(-1, 0, -1),
-	}
+	local desfases = DESFASES_SUELO
 
 	local mejorY = nil
 
@@ -6025,7 +6117,7 @@ function GH.RegistrarJoints()
 	if character then
 		for _, d in ipairs(character:GetDescendants()) do
 			if d:IsA("Motor6D") and d.Part0 and d.Part1 and d.Parent and d.Parent.Parent == character then
-				lista[#lista + 1] = { nombre = d.Name, padre = d.Parent.Name }
+				lista[#lista + 1] = { nombre = d.Name, padre = d.Parent.Name, j = d }
 			end
 		end
 	end
@@ -6065,8 +6157,14 @@ function GH.Integridad()
 
 	for i = 1, #joints do
 		local e = joints[i]
-		local padre = character:FindFirstChild(e.padre)
-		local j = padre and padre:FindFirstChild(e.nombre)
+		local j = e.j
+
+		if not (j and j.Parent and j.Parent.Parent == character) then
+			local padre = character:FindFirstChild(e.padre)
+
+			j = padre and padre:FindFirstChild(e.nombre)
+			e.j = j
+		end
 
 		if not (j and j:IsA("Motor6D") and j.Part0 and j.Part1
 			and j.Part0:IsDescendantOf(character) and j.Part1:IsDescendantOf(character)) then
@@ -6074,13 +6172,18 @@ function GH.Integridad()
 		end
 	end
 
-	-- pegado a otro personaje (agarre / animacion de kill del juego)
-	for _, parte in ipairs(rootPart:GetConnectedParts(true)) do
-		if not parte:IsDescendantOf(character) then
-			local m = parte:FindFirstAncestorOfClass("Model")
+	-- pegado a otro personaje (agarre / animacion de kill del juego). v19: recorre el ensamble entero, asi que
+	-- solo se revisa una de cada 3 comprobaciones (~0.6 s)
+	GH.guard.nUnido = (GH.guard.nUnido or 0) + 1
 
-			if m and m:FindFirstChildOfClass("Humanoid") then
-				return "unido"
+	if GH.guard.nUnido % 3 == 0 then
+		for _, parte in ipairs(rootPart:GetConnectedParts(true)) do
+			if not parte:IsDescendantOf(character) then
+				local m = parte:FindFirstAncestorOfClass("Model")
+
+				if m and m:FindFirstChildOfClass("Humanoid") then
+					return "unido"
+				end
 			end
 		end
 	end
@@ -6102,6 +6205,7 @@ function GH.ResetSuavizados()
 	GH.gyroYaw = nil
 	GH.gyroPitch = nil
 	GH.pitchMov = nil
+	GH.gUY = nil
 	GH.aimSuave = nil
 	GH.yawSuave = nil
 
@@ -6250,50 +6354,6 @@ function GH.Guardian(dt)
 	end
 end
 
--- v16: PERFILADOR. Activalo con  getgenv().AFO_GRAV_PROFILE = true  (o _G si no hay getgenv). Mide cada seccion del
--- frame, la imprime cada 3 s (ms por frame, promedio y pico) y la marca en el MicroProfiler (Ctrl+F6) como "Grav_*".
-GH.prof = { acc = {}, pico = {}, n = 0, t0 = 0, desde = os.clock() }
-
-function GH.PB(nombre)
-	if ENV.AFO_GRAV_PROFILE ~= true then return end
-
-	debug.profilebegin("Grav_" .. nombre)
-	GH.prof.t0 = os.clock()
-end
-
-function GH.PE(nombre)
-	if ENV.AFO_GRAV_PROFILE ~= true then return end
-
-	local pf = GH.prof
-	local d = (os.clock() - pf.t0) * 1000
-
-	debug.profileend()
-
-	pf.acc[nombre] = (pf.acc[nombre] or 0) + d
-	pf.pico[nombre] = math.max(pf.pico[nombre] or 0, d)
-end
-
-function GH.PFrame()
-	if ENV.AFO_GRAV_PROFILE ~= true then return end
-
-	local pf = GH.prof
-
-	pf.n += 1
-
-	if os.clock() - pf.desde < 3 then return end
-
-	local partes = {}
-
-	for nombre, total in pairs(pf.acc) do
-		partes[#partes + 1] = string.format("%s %.2f/%.2f", nombre, total / pf.n, pf.pico[nombre] or 0)
-	end
-
-	table.sort(partes)
-	print("[Gravattack] ms por frame (prom/pico): " .. table.concat(partes, " | "))
-
-	pf.acc, pf.pico, pf.n, pf.desde = {}, {}, 0, os.clock()
-end
-
 function M.Start(Keys)
 	if Keys then
 		_keys = Keys
@@ -6414,13 +6474,9 @@ function M.Start(Keys)
 
 	local renderConn = RunService.RenderStepped:Connect(function(dt)
 
-		GH.PB("FX")
 		FX.Render(dt)
-		GH.PE("FX")
 
-		GH.PB("Mira")
 		GH.ActualizarMira(dt)
-		GH.PE("Mira")
 
 		if GH.slamPrev and not isSlamming then
 			GH.lastSlamEndTime = tick()
@@ -6428,18 +6484,14 @@ function M.Start(Keys)
 
 		GH.slamPrev = isSlamming
 
-		GH.PB("Mega")
 
 		if _isActive then
 			RastrearAterrizaje()
 			MegaPaso(dt)
 		end
 
-		GH.PE("Mega")
 
-		GH.PB("Pose")
 		Pose.Actualizar(dt)
-		GH.PE("Pose")
 
 		if not _isActive or isSlamming or not humanoid or not rootPart or not humanoid.Parent then
 			return
@@ -6453,9 +6505,7 @@ function M.Start(Keys)
 			GH.tSuelo = 0
 		end
 
-		GH.PB("Guardian")
 		GH.Guardian(dt)
-		GH.PE("Guardian")
 
 		local suspendido = EstaSuspendido()
 
@@ -6526,16 +6576,11 @@ function M.Start(Keys)
 		end
 
 		if isFloating then
-			GH.PB("Fuerzas")
 			ActualizarFuerzas()
-			GH.PE("Fuerzas")
 
-			GH.PB("Giro")
 			GH.ActualizarGiro(dt)
-			GH.PE("Giro")
 		end
 
-		GH.PFrame()
 	end)
 
 	table.insert(_conns, renderConn)
