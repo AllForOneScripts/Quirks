@@ -468,9 +468,7 @@ function GH.MiraCruda(cam)
 
 	if GH.AIM_MOUSE and UserInputService.MouseEnabled
 		and UserInputService.MouseBehavior ~= Enum.MouseBehavior.LockCenter then
-		local ok, m = pcall(function()
-			return UserInputService:GetMouseLocation()
-		end)
+		local ok, m = pcall(UserInputService.GetMouseLocation, UserInputService)
 
 		local vp = cam.ViewportSize
 
@@ -483,9 +481,7 @@ function GH.MiraCruda(cam)
 			off = math.clamp(math.atan(nx * t), -maxO, maxO)
 			offV = math.atan(ny * t)
 
-			local okR, ray = pcall(function()
-				return cam:ViewportPointToRay(math.clamp(m.X, 0, vp.X), math.clamp(m.Y, 0, vp.Y))
-			end)
+			local okR, ray = pcall(cam.ViewportPointToRay, cam, math.clamp(m.X, 0, vp.X), math.clamp(m.Y, 0, vp.Y))
 
 			if okR and ray and ray.Direction.Magnitude > 0.01 then
 				rayY = ray.Direction.Unit.Y
@@ -519,6 +515,15 @@ end
 
 -- se actualiza UNA vez por frame (RenderStepped) y todo lo demas lee el mismo valor: evita temblores en dash
 function GH.ActualizarMira(dt)
+	-- v16: fuera del vuelo no se calcula nada (antes corria cada frame siempre). Al volver a volar el primer
+	-- frame engancha directo (aimSuave = nil) y DireccionMira calcula bajo demanda si alguien la pide.
+	if not (_isActive and (isFloating or isSlamming)) then
+		GH.aimSuave = nil
+		GH.yawSuave = nil
+
+		return
+	end
+
 	local raw, yawRaw = GH.MiraCruda()
 
 	if not raw then return end
@@ -1081,14 +1086,10 @@ end
 -- generaba un par que hacia balancear al personaje. Se mueve el attachment al centro de masa del ensamble
 -- (igual que BodyVelocity en Fly) y se anula el balanceo en X/Z; el giro (yaw) lo sigue llevando el BodyGyro.
 function GH.EstabilizarCuerpo()
-	local ok, com = pcall(function()
-		return rootPart.AssemblyCenterOfMass
-	end)
+	local com = rootPart.AssemblyCenterOfMass
 
-	if ok and com and EsFinito(com) and fuerzaAttach and fuerzaAttach.Parent == rootPart then
-		pcall(function()
-			fuerzaAttach.WorldPosition = com
-		end)
+	if com and EsFinito(com) and fuerzaAttach and fuerzaAttach.Parent == rootPart then
+		fuerzaAttach.WorldPosition = com
 	end
 
 	-- v12: ya no se anula la velocidad angular X/Z: el AlignOrientation mantiene la orientacion y anularla
@@ -3524,9 +3525,7 @@ local function PC0Paso(dt, modo)
 
 	local k = 1 - math.exp(-(POSE_VEL_C0[modo] or 10) * dt)
 
-	pcall(function()
-		rj.C0 = rj.C0:Lerp(obj, k)
-	end)
+	rj.C0 = rj.C0:Lerp(obj, k)
 end
 
 function Pose.BuscarJoint()
@@ -4852,14 +4851,9 @@ local function EnElAire()
 
 	if humanoid.FloorMaterial ~= Enum.Material.Air then return false end
 
-	local rp = RaycastParams.new()
-	rp.FilterType = Enum.RaycastFilterType.Exclude
-	rp.FilterDescendantsInstances = { character }
-	rp.RespectCanCollide = true
-
 	local alcance = math.max(humanoid.HipHeight + rootPart.Size.Y / 2, 3) + 1.5
 
-	return workspace:Raycast(rootPart.Position, Vector3.new(0, -alcance, 0), rp) == nil
+	return workspace:Raycast(rootPart.Position, Vector3.new(0, -alcance, 0), ParamsPersonaje()) == nil
 end
 
 local function CaidaEpica(altura, sueloDado, opciones)
@@ -5708,15 +5702,9 @@ function GH.EstaEnElSuelo()
 
 	if rootPart.AssemblyLinearVelocity.Y > 6 then return false end
 
-	local rp = RaycastParams.new()
-
-	rp.FilterType = Enum.RaycastFilterType.Exclude
-	rp.FilterDescendantsInstances = { character }
-	rp.RespectCanCollide = true
-
 	local alcance = math.max(humanoid.HipHeight + rootPart.Size.Y / 2, 3) + 0.6
 
-	return workspace:Raycast(rootPart.Position, Vector3.new(0, -alcance, 0), rp) ~= nil
+	return workspace:Raycast(rootPart.Position, Vector3.new(0, -alcance, 0), ParamsPersonaje()) ~= nil
 end
 
 function GH.TiempoRequerido()
