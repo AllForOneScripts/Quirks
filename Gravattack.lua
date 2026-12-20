@@ -1,3 +1,4 @@
+-- Gravattack v21 (sobre v20: dash adelante/atras/laterales con +25% de potencia, ajustable con GH.POTENCIA_DASH)
 -- Gravattack v20 (sobre v19: bloqueo con F portado de Fly: misma animacion y mismo comportamiento de respiracion)
 -- Gravattack v19 (sobre v18: optimizacion de rendimiento: escrituras a constraints solo si cambian, viento y estelas
 -- mas baratos, guardian mas liviano y perfilador eliminado)
@@ -244,6 +245,10 @@ local animVuelo, animReSalto, animImpacto, animDespertar
 -- INICIO_PERC de la pista a VEL_RAPIDO; al llegar a RESPIRO_PERC se frena a VEL_LENTO y la pista "respira" oscilando
 -- entre OSCILA_MIN y OSCILA_MIN + OSCILA_RANGE. Se corta al soltar F, al recibir dano o al empezar un dash / mega subida.
 GH.TECLA_BLOQUEO = Enum.KeyCode.F
+
+-- v21: multiplicador de potencia de TODOS los dash (adelante, atras y laterales). Escala la distancia Y la velocidad de salida,
+-- asi toda la curva del impulso sube igual (1.25 = +25 %) y la duracion no cambia.
+GH.POTENCIA_DASH = 1.25
 GH.BLOQ = {
 	ACTIVO = true,
 	INICIO_PERC = 0.25,
@@ -673,6 +678,8 @@ local AJUSTES = {
 		get = function() return VELOCIDAD_SUSTENTACION end, set = function(v) VELOCIDAD_SUSTENTACION = v end },
 	{ id = "ACEL_VERTICAL_FRENAR_SUELTO", nombre = "Freno de subida (Space suelto)", tipo = "number", min = 0.5, max = 100,
 		get = function() return ACEL_VERTICAL_FRENAR_SUELTO end, set = function(v) ACEL_VERTICAL_FRENAR_SUELTO = v end },
+	{ id = "POTENCIA_DASH", nombre = "Potencia de todos los dash (x, 1 = original)", tipo = "number", min = 0.5, max = 3,
+			get = function() return GH.POTENCIA_DASH end, set = function(v) GH.POTENCIA_DASH = v end },
 	{ id = "DISTANCIA_DASH", nombre = "Distancia del impulso (studs)", tipo = "number", min = 20, max = 800,
 			get = function() return DISTANCIA_DASH end, set = function(v) DISTANCIA_DASH = v end },
 	{ id = "DURACION_DASH", nombre = "Duración del impulso (s)", tipo = "number", min = 0.2, max = 1.5,
@@ -5691,6 +5698,8 @@ function IniciarDash(tipo)
 		distancia, duracion = DISTANCIA_DASH_LATERAL, DURACION_DASH_LATERAL
 	end
 
+	distancia = distancia * GH.POTENCIA_DASH
+
 	dash.tipo = tipo
 	dash.dir = dir
 	dash.t0 = ahora
@@ -5707,7 +5716,7 @@ function IniciarDash(tipo)
 	)
 
 	-- limite: no superar la velocidad media del dash (si no, la curva no tiene solucion con esa distancia)
-	vSalida = math.min(vSalida, distancia / dash.dur * 0.95)
+	vSalida = math.min(vSalida * GH.POTENCIA_DASH, distancia / dash.dur * 0.95)
 
 	dash.v0, dash.c = ResolverImpulso(distancia, dash.dur, vSalida)
 	dash.fin = ahora + dash.dur
