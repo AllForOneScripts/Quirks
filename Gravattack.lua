@@ -168,6 +168,7 @@ local estabaSuspendido = false
 
 local character, humanoid, rootPart, animator
 local animVuelo, animReSalto, animImpacto, animDespertar
+local Pose = {}
 
 local fuerzaAttach, fuerzaVel, antiGravedad = nil, nil, nil
 local vuelo = { ult = 0, wish = Vector3.zero, rampa = 0 }
@@ -525,6 +526,8 @@ local function DetenerAnimacionesCustom(fadeTime)
 	if animReSalto and animReSalto.IsPlaying then animReSalto:Stop(fadeTime) end
 	if animImpacto and animImpacto.IsPlaying then animImpacto:Stop(fadeTime) end
 	if animDespertar and animDespertar.IsPlaying then animDespertar:Stop(fadeTime) end
+
+	Pose.Apagar(fadeTime)
 end
 
 local function DestruirFuerzas()
@@ -1972,6 +1975,1029 @@ local function BuscarObjetivoDebajo()
 	end
 
 	return objetivo
+end
+
+-- =====================================================================
+-- POSES DE VUELO  (sistema de animación de Fly.lua adaptado a Gravattack)
+--
+--  * La activación (animVuelo / animReSalto / animDespertar) NO cambia.
+--  * Cuando termina, se funde (crossfade) con las poses de Fly:
+--      normal  -> estática + brazos al quedarse quieto, adelante / atrás /
+--                 lateral (con pierna alternada) y subida con Space
+--                 (espacio_prim -> espacio_sec a los 2 s)
+--      turbo   -> Shift + moverse: turbo_pose + inclinación de 25°
+--      mega    -> dash adelante / agarre: mega_pose + mega_base + 45°
+--      dash    -> Q + S/A/D: animación sq / dq (x3 de velocidad)
+--  * Sin la animación 313762630 (levitación / volado) y sin combo de golpes.
+--  * Todas las transiciones son fundidos: pistas con fade y el RootJoint.C0
+--    (altura / inclinación) se suaviza cada frame.
+-- =====================================================================
+
+local POSE_IDS = {
+	estatica = "rbxassetid://97171309",
+	brazos = "rbxassetid://159223413",
+	mov_forward = "rbxassetid://46196309",
+	mov_back = "rbxassetid://60882887",
+	mov_brazos = "rbxassetid://233077885",
+	lateral = "rbxassetid://204328711",
+	espacio_prim = "rbxassetid://259440107",
+	espacio_sec = "rbxassetid://94861246",
+	turbo_pose = "rbxassetid://233322916",
+	mega_pose = "rbxassetid://282574440",
+	mega_base = "rbxassetid://180435571",
+	sq_anim = "rbxassetid://82718659527221",
+	dq_anim = "rbxassetid://93831708296422",
+}
+
+local POSE_SOLAPE = 0.3
+local POSE_TURBO_SOLO_MOVIENDO = true
+local POSE_TURBO_SALIDA = 0.15
+local POSE_UMBRAL_ENTRADA = 0.35
+local POSE_DASH_VEL = 3.0
+
+local POSE_N = {
+	COMPENSACION_ALTURA = 1.5,
+	PARADA_ESTATICA = 0.01,
+	TIEMPO_QUIETO = 1.2,
+	TIEMPO_TRANSICION = 0.10,
+	INICIO_A = 0.40,
+	INICIO_D = 0.85,
+	PESO_LATERAL = 0.40,
+	OSCILA_RIGHT = 0.25,
+	OSCILA_LEFT = 0.50,
+	OSCILA_VEL = 0.01,
+	DEBOUNCE_TECLADO = 0.03,
+	VEL_ATRAS_NORMAL = 0.14,
+	VEL_ATRAS_RAPIDO = 0.24,
+	LATERAL_LERP_VEL = 0.18,
+	TRANSICION_FLUIDA = 0.10,
+	ESPACIO_TIEMPO_CAMBIO = 2,
+	ESPACIO_FADE_OUT = 0.1,
+}
+
+local POSE_T = {
+	COMPENSACION_ALTURA = 2,
+	INCLINACION_GRADOS = 25,
+	FRAME_CONGELADO = 0.1,
+	AMPLITUD_LEVITACION = 0.15,
+	FRECUENCIA_LEVITACION = 1.5,
+}
+
+local POSE_M = {
+	COMPENSACION_ALTURA = 2,
+	INCLINACION_GRADOS = 45,
+	AMPLITUD_LEVITACION = 0.2,
+	FRECUENCIA_LEVITACION = 1.5,
+}
+
+local POSE_VEL_C0 = { normal = 10, turbo = 18, mega = 18 }
+
+local P = {
+	t = {},
+	cargado = false,
+	activo = false,
+	modo = nil,
+	joint = nil,
+	c0Orig = nil,
+	signo = 1,
+	animate = nil,
+
+	actTrack = nil,
+	actHasta = 0,
+	actToken = 0,
+
+	fadeVal = 0,
+	fadeHasta = 0,
+
+	retorno = false,
+	retornoVel = 12,
+	retornoHasta = 0,
+
+	turboOn = false,
+	turboSalida = nil,
+
+	sigAplicada = nil,
+	sigVista = nil,
+	sigDesde = 0,
+	resync = 0,
+	quieto = 0,
+	brazosOn = false,
+	espacio = nil,
+
+	atras = { activo = false, pos = 0, objetivo = 0, vel = 0.14 / 0.05, init = false, osc = 1, oscT = 0 },
+	lat = { activo = false, pos = 0, objetivo = 0, init = false },
+	pierna = { contA = 0, contD = 0, contS = 0, prefA = 0.50, prefD = 0.25, prefS = 0.50 },
+
+	pausaDash = false,
+	dashTrack = nil,
+	dashInicio = 0,
+	dashVisto = nil,
+}
+
+local function PTrack(id, prioridad, looped)
+	if not animator then return nil end
+
+	local a = Instance.new("Animation")
+	a.AnimationId = id
+
+	local ok, t = pcall(function()
+		return animator:LoadAnimation(a)
+	end)
+
+	pcall(function()
+		a:Destroy()
+	end)
+
+	if not ok or not t then return nil end
+
+	t.Priority = prioridad
+	t.Looped = looped
+
+	return t
+end
+
+local function PJugar(t, fade, peso, vel)
+	if t and not t.IsPlaying then
+		pcall(function()
+			t:Play(fade or POSE_N.TRANSICION_FLUIDA, peso or 1, vel or 1)
+		end)
+	end
+end
+
+local function PParar(t, fade)
+	if t and t.IsPlaying then
+		pcall(function()
+			t:Stop(fade or POSE_N.TRANSICION_FLUIDA)
+		end)
+	end
+end
+
+local function PFade(base)
+	if tick() < P.fadeHasta then
+		return math.max(base, P.fadeVal)
+	end
+
+	return base
+end
+
+local function PMarcarFundido(f)
+	P.fadeVal = f
+	P.fadeHasta = tick() + f
+end
+
+local function PPararNormal(f)
+	local T = P.t
+
+	for _, k in ipairs({ "est", "bra", "mf", "mb", "mbr", "lat", "ep", "es" }) do
+		PParar(T[k], f)
+	end
+
+	P.atras.activo = false
+	P.atras.init = false
+	P.lat.activo = false
+	P.lat.init = false
+	P.espacio = nil
+	P.brazosOn = false
+	P.quieto = 0
+	P.sigAplicada = nil
+	P.sigVista = nil
+end
+
+local function PQuitarAtras(f)
+	local at = P.atras
+
+	if not at.activo then return end
+
+	at.activo = false
+	at.init = false
+
+	PParar(P.t.mb, f)
+	PParar(P.t.mbr, f)
+end
+
+local function PQuitarLateral(f)
+	local lt = P.lat
+
+	if not lt.activo then return end
+
+	lt.activo = false
+	lt.init = false
+
+	PParar(P.t.lat, f)
+end
+
+local function PAtras(destino, rapido)
+	local T = P.t
+	local at = P.atras
+
+	if not T.mb then return end
+
+	at.objetivo = destino
+	at.vel = (rapido and POSE_N.VEL_ATRAS_RAPIDO or POSE_N.VEL_ATRAS_NORMAL) / 0.05
+
+	if at.activo then return end
+
+	at.activo = true
+	at.init = false
+
+	local f = PFade(POSE_N.TRANSICION_FLUIDA)
+
+	PJugar(T.mb, f, 1, 0)
+	PJugar(T.mbr, f, 1, 1)
+end
+
+local function PLateral(inicio)
+	local T = P.t
+	local lt = P.lat
+
+	if not T.lat then return end
+
+	lt.objetivo = inicio
+
+	if lt.activo then return end
+
+	lt.activo = true
+	lt.init = false
+	lt.pos = inicio
+
+	PJugar(T.lat, PFade(POSE_N.TRANSICION_FLUIDA), POSE_N.PESO_LATERAL, 0)
+end
+
+local function PPiernaAtras(ka, kd)
+	local pc, C = P.pierna, POSE_N
+
+	if ka then
+		pc.contA += 1
+
+		if pc.contA >= 5 then
+			pc.prefA = (pc.prefA == C.OSCILA_LEFT) and C.OSCILA_RIGHT or C.OSCILA_LEFT
+			pc.contA = 0
+		end
+
+		return pc.prefA
+	elseif kd then
+		pc.contD += 1
+
+		if pc.contD >= 5 then
+			pc.prefD = (pc.prefD == C.OSCILA_RIGHT) and C.OSCILA_LEFT or C.OSCILA_RIGHT
+			pc.contD = 0
+		end
+
+		return pc.prefD
+	end
+
+	pc.contS += 1
+
+	if pc.contS >= 5 then
+		pc.prefS = (pc.prefS == C.OSCILA_LEFT) and C.OSCILA_RIGHT or C.OSCILA_LEFT
+		pc.contS = 0
+	end
+
+	return pc.prefS
+end
+
+local function PEstadoMovimiento(w, s, a, d)
+	if w and a and d then return "W_SOLO" end
+	if s and a and d then return "S_SOLO" end
+	if a and d and not w and not s then return "NEUTRAL" end
+	if w and a and not d then return "W_A" end
+	if w and d and not a then return "W_D" end
+	if s and a and not d then return "S_A" end
+	if s and d and not a then return "S_D" end
+	if w and not s and not a and not d then return "W_SOLO" end
+	if s and not w and not a and not d then return "S_SOLO" end
+	if a and not d and not w and not s then return "A_SOLO" end
+	if d and not a and not w and not s then return "D_SOLO" end
+
+	return "NEUTRAL"
+end
+
+local function PAplicarMovimiento(kw, ks, ka, kd)
+	local T, C = P.t, POSE_N
+	local estado = PEstadoMovimiento(kw, ks, ka, kd)
+	local f = PFade(C.TRANSICION_FLUIDA)
+
+	local function relanzarAtras()
+		local diagonal = (ks and ka and not kw and not kd) or (ks and kd and not kw and not ka)
+
+		PAtras(PPiernaAtras(ka, kd), diagonal)
+	end
+
+	if estado == "W_SOLO" then
+		PQuitarAtras(f)
+		PQuitarLateral(f)
+		PJugar(T.mf, f)
+	elseif estado == "S_SOLO" then
+		PQuitarLateral(f)
+		PParar(T.mf, f)
+		relanzarAtras()
+	elseif estado == "W_A" or estado == "A_SOLO" then
+		PQuitarAtras(f)
+		PJugar(T.mf, f)
+		PLateral(C.INICIO_A)
+	elseif estado == "W_D" or estado == "D_SOLO" then
+		PQuitarAtras(f)
+		PJugar(T.mf, f)
+		PLateral(C.INICIO_D)
+	elseif estado == "S_A" then
+		PParar(T.mf, f)
+		relanzarAtras()
+		PLateral(C.INICIO_A)
+	elseif estado == "S_D" then
+		PParar(T.mf, f)
+		relanzarAtras()
+		PLateral(C.INICIO_D)
+	else
+		PQuitarAtras(f)
+		PQuitarLateral(f)
+		PParar(T.mf, f)
+		PParar(T.mbr, f)
+	end
+end
+
+local function PScrub(dt)
+	local T = P.t
+	local at, lt = P.atras, P.lat
+
+	if at.activo and T.mb and T.mb.IsPlaying and T.mb.Length > 0 then
+		if not at.init then
+			at.init = true
+			at.pos = at.objetivo
+			at.osc = 1
+			at.oscT = 0
+		end
+
+		if T.mb.Speed ~= 0 then
+			pcall(function()
+				T.mb:AdjustSpeed(0)
+			end)
+		end
+
+		local delta = at.objetivo - at.pos
+		local paso = at.vel * dt
+
+		if math.abs(delta) <= paso then
+			at.pos = at.objetivo
+		else
+			at.pos += (delta > 0) and paso or -paso
+		end
+
+		at.oscT += dt
+
+		if at.oscT >= 0.8 then
+			at.osc = -at.osc
+			at.oscT = 0
+		end
+
+		local off = at.osc * POSE_N.OSCILA_VEL * at.oscT / 0.8 * 0.04
+
+		pcall(function()
+			T.mb.TimePosition = T.mb.Length * math.clamp(at.pos + off, 0, 1)
+		end)
+	end
+
+	if lt.activo and T.lat and T.lat.IsPlaying and T.lat.Length > 0 then
+		if not lt.init then
+			lt.init = true
+			lt.pos = lt.objetivo
+		end
+
+		if T.lat.Speed ~= 0 then
+			pcall(function()
+				T.lat:AdjustSpeed(0)
+			end)
+		end
+
+		local delta = lt.objetivo - lt.pos
+		local paso = (POSE_N.LATERAL_LERP_VEL / 0.05) * dt
+
+		if math.abs(delta) <= paso then
+			lt.pos = lt.objetivo
+		else
+			lt.pos += (delta > 0) and paso or -paso
+		end
+
+		pcall(function()
+			T.lat.TimePosition = T.lat.Length * math.clamp(lt.pos, 0, 1)
+		end)
+	end
+end
+
+local function PEspacioPaso(subiendo)
+	local T, C = P.t, POSE_N
+	local ahora = tick()
+
+	if subiendo then
+		if not P.espacio then
+			P.espacio = { t0 = ahora, sec = false, posPend = false }
+
+			PParar(T.mf, 0.1)
+			PParar(T.bra, 0.05)
+			PQuitarAtras(0.1)
+			PQuitarLateral(0.1)
+
+			P.brazosOn = false
+			P.quieto = 0
+
+			PJugar(T.ep, PFade(0.1), 1, 1)
+		elseif not P.espacio.sec and ahora - P.espacio.t0 >= C.ESPACIO_TIEMPO_CAMBIO then
+			P.espacio.sec = true
+			PParar(T.ep, C.ESPACIO_FADE_OUT)
+
+			if T.es then
+				PJugar(T.es, 0.1, 1, 0)
+				P.espacio.posPend = true
+			end
+		end
+
+		local es = P.espacio
+
+		if es and es.sec and T.es and T.es.IsPlaying then
+			if T.es.Speed ~= 0 then
+				pcall(function()
+					T.es:AdjustSpeed(0)
+				end)
+			end
+
+			if es.posPend and T.es.Length > 0 then
+				es.posPend = false
+
+				pcall(function()
+					T.es.TimePosition = T.es.Length * 0.5
+				end)
+			end
+		end
+	elseif P.espacio then
+		PParar(T.ep, C.ESPACIO_FADE_OUT)
+		PParar(T.es, C.ESPACIO_FADE_OUT)
+
+		P.espacio = nil
+		P.sigAplicada = nil
+	end
+end
+
+local function PNormalPaso(dt, kw, ks, ka, kd, subiendo, mueve)
+	local T, C = P.t, POSE_N
+	local ahora = tick()
+
+	if T.est then
+		if not T.est.IsPlaying then
+			PJugar(T.est, PFade(C.TRANSICION_FLUIDA), 1, 1)
+		elseif T.est.Speed ~= 0 and T.est.Length > 0 and T.est.TimePosition >= T.est.Length * C.PARADA_ESTATICA then
+			pcall(function()
+				T.est:AdjustSpeed(0)
+			end)
+		end
+	end
+
+	PEspacioPaso(subiendo)
+
+	if not P.espacio then
+		local sig = (kw and 1 or 0) + (ks and 2 or 0) + (ka and 4 or 0) + (kd and 8 or 0)
+
+		if sig ~= P.sigAplicada then
+			if sig ~= P.sigVista then
+				P.sigVista = sig
+				P.sigDesde = ahora
+			end
+
+			if P.sigAplicada == nil or ahora - P.sigDesde >= C.DEBOUNCE_TECLADO then
+				P.sigAplicada = sig
+				P.sigVista = nil
+				P.resync = 0
+
+				PAplicarMovimiento(kw, ks, ka, kd)
+			end
+		else
+			P.sigVista = nil
+			P.resync += dt
+
+			if P.resync >= 0.25 then
+				P.resync = 0
+
+				local reproduciendo = (T.mf and T.mf.IsPlaying)
+					or (T.mb and T.mb.IsPlaying)
+					or (T.lat and T.lat.IsPlaying)
+
+				if (sig ~= 0) ~= (reproduciendo and true or false) then
+					PAplicarMovimiento(kw, ks, ka, kd)
+				end
+			end
+		end
+	end
+
+	if not mueve and not subiendo then
+		P.quieto += dt
+
+		if P.quieto >= C.TIEMPO_QUIETO and not P.brazosOn then
+			P.brazosOn = true
+			PJugar(T.bra, PFade(C.TIEMPO_TRANSICION), 1, 1)
+		end
+	else
+		P.quieto = 0
+
+		if P.brazosOn then
+			P.brazosOn = false
+			PParar(T.bra, subiendo and 0.05 or C.TIEMPO_TRANSICION)
+		end
+	end
+
+	PScrub(dt)
+end
+
+local function PTurboPaso()
+	local tp = P.t.tp
+
+	if not tp then return end
+
+	if tp.IsPlaying then
+		pcall(function()
+			tp:AdjustSpeed(0)
+			tp.TimePosition = POSE_T.FRAME_CONGELADO
+		end)
+	else
+		PJugar(tp, 0.1, 1, 0)
+	end
+end
+
+local function PMegaPaso()
+	local T = P.t
+
+	if T.mp and not T.mp.IsPlaying then
+		PJugar(T.mp, 0.2, 1, 0.1)
+	end
+
+	if T.mbase and not T.mbase.IsPlaying then
+		PJugar(T.mbase, 0.2, 1, 0.1)
+	end
+end
+
+local function PCambiarModo(nuevo)
+	local viejo = P.modo
+	local T = P.t
+
+	P.modo = nuevo
+
+	if nuevo == "normal" then
+		PParar(T.tp, 0.3)
+		PParar(T.mp, 0.3)
+		PParar(T.mbase, 0.3)
+
+		P.sigAplicada = nil
+		P.sigVista = nil
+		P.quieto = 0
+
+		if viejo ~= nil then
+			PMarcarFundido(0.25)
+		end
+	elseif nuevo == "turbo" then
+		PPararNormal(PFade(0.12))
+		PParar(T.mp, 0.2)
+		PParar(T.mbase, 0.2)
+		PJugar(T.tp, PFade(0.1), 1, 0)
+	else
+		PPararNormal(PFade(0.12))
+		PParar(T.tp, 0.2)
+		PJugar(T.mp, PFade(0.2), 1, 0.1)
+		PJugar(T.mbase, PFade(0.2), 1, 0.1)
+	end
+end
+
+local function PC0Paso(dt, modo)
+	local rj, o = P.joint, P.c0Orig
+
+	if not rj or not o or not rj.Parent then return end
+
+	local obj
+
+	if modo == "turbo" then
+		local y = POSE_T.COMPENSACION_ALTURA + math.sin(tick() * POSE_T.FRECUENCIA_LEVITACION) * POSE_T.AMPLITUD_LEVITACION
+
+		obj = o * CFrame.new(0, y, 0) * CFrame.Angles(math.rad(POSE_T.INCLINACION_GRADOS * P.signo), 0, 0)
+	elseif modo == "mega" then
+		local y = POSE_M.COMPENSACION_ALTURA + math.sin(tick() * POSE_M.FRECUENCIA_LEVITACION) * POSE_M.AMPLITUD_LEVITACION
+
+		obj = o * CFrame.new(0, y, 0) * CFrame.Angles(math.rad(POSE_M.INCLINACION_GRADOS * P.signo), 0, 0)
+	else
+		obj = o + Vector3.new(0, POSE_N.COMPENSACION_ALTURA, 0)
+	end
+
+	local k = 1 - math.exp(-(POSE_VEL_C0[modo] or 10) * dt)
+
+	pcall(function()
+		rj.C0 = rj.C0:Lerp(obj, k)
+	end)
+end
+
+function Pose.BuscarJoint()
+	if P.joint and P.joint.Parent then return end
+	if not (character and rootPart) then return end
+
+	local rj = rootPart:FindFirstChild("RootJoint")
+	local signo = 1
+
+	if not (rj and rj:IsA("Motor6D")) then
+		local lt = character:FindFirstChild("LowerTorso")
+
+		rj = lt and lt:FindFirstChild("Root")
+		signo = -1
+	end
+
+	if rj and rj:IsA("Motor6D") then
+		P.joint = rj
+		P.c0Orig = rj.C0
+		P.signo = signo
+	end
+end
+
+function Pose.Cargar()
+	Pose.Destruir()
+
+	if not (animator and rootPart and character) then return end
+
+	local A2 = Enum.AnimationPriority.Action2
+	local A3 = Enum.AnimationPriority.Action3
+	local A4 = Enum.AnimationPriority.Action4
+	local T = P.t
+
+	T.est = PTrack(POSE_IDS.estatica, A2, true)
+	T.bra = PTrack(POSE_IDS.brazos, A3, true)
+	T.mf = PTrack(POSE_IDS.mov_forward, A3, true)
+	T.mb = PTrack(POSE_IDS.mov_back, A3, true)
+	T.mbr = PTrack(POSE_IDS.mov_brazos, A3, true)
+	T.lat = PTrack(POSE_IDS.lateral, A3, false)
+	T.ep = PTrack(POSE_IDS.espacio_prim, A3, true)
+	T.es = PTrack(POSE_IDS.espacio_sec, A3, false)
+	T.tp = PTrack(POSE_IDS.turbo_pose, A4, true)
+	T.mp = PTrack(POSE_IDS.mega_pose, A4, true)
+	T.mbase = PTrack(POSE_IDS.mega_base, A3, true)
+	T.sq = PTrack(POSE_IDS.sq_anim, A4, false)
+	T.dq = PTrack(POSE_IDS.dq_anim, A4, false)
+
+	Pose.BuscarJoint()
+
+	P.cargado = true
+end
+
+function Pose.Destruir()
+	for _, t in pairs(P.t) do
+		pcall(function()
+			t:Stop(0)
+			t:Destroy()
+		end)
+	end
+
+	P.t = {}
+
+	if P.joint and P.c0Orig and P.joint.Parent then
+		pcall(function()
+			P.joint.C0 = P.c0Orig
+		end)
+	end
+
+	if P.animate and P.animate.Parent then
+		pcall(function()
+			P.animate.Disabled = false
+		end)
+	end
+
+	P.animate = nil
+	P.joint = nil
+	P.c0Orig = nil
+	P.cargado = false
+	P.activo = false
+	P.modo = nil
+	P.retorno = false
+	P.actTrack = nil
+	P.actToken += 1
+	P.turboOn = false
+	P.turboSalida = nil
+	P.pausaDash = false
+	P.dashTrack = nil
+	P.dashVisto = nil
+	P.espacio = nil
+	P.brazosOn = false
+	P.quieto = 0
+	P.sigAplicada = nil
+	P.sigVista = nil
+	P.atras.activo = false
+	P.atras.init = false
+	P.lat.activo = false
+	P.lat.init = false
+end
+
+function Pose.Entrar()
+	if not P.cargado then return end
+
+	Pose.BuscarJoint()
+
+	P.activo = true
+	P.modo = nil
+	P.retorno = false
+	P.turboOn = false
+	P.turboSalida = nil
+	P.pausaDash = false
+	P.dashTrack = nil
+	P.dashVisto = nil
+	P.sigAplicada = nil
+	P.sigVista = nil
+	P.resync = 0
+	P.quieto = 0
+	P.brazosOn = false
+	P.espacio = nil
+	P.atras.activo = false
+	P.atras.init = false
+	P.lat.activo = false
+	P.lat.init = false
+
+	local an = character and character:FindFirstChild("Animate")
+
+	if an and not P.animate then
+		local ok, apagado = pcall(function()
+			return an.Disabled
+		end)
+
+		if ok and apagado == false then
+			P.animate = an
+
+			pcall(function()
+				an.Disabled = true
+			end)
+		end
+	end
+
+	if animator then
+		local ok, pistas = pcall(function()
+			return animator:GetPlayingAnimationTracks()
+		end)
+
+		if ok and pistas then
+			for _, t in ipairs(pistas) do
+				local pr = t.Priority
+
+				if pr == Enum.AnimationPriority.Core
+					or pr == Enum.AnimationPriority.Idle
+					or pr == Enum.AnimationPriority.Movement then
+
+					pcall(function()
+						t:Stop(0.1)
+					end)
+				end
+			end
+		end
+	end
+end
+
+function Pose.Apagar(fade)
+	fade = fade or 0.2
+
+	for _, t in pairs(P.t) do
+		PParar(t, fade)
+	end
+
+	P.activo = false
+	P.modo = nil
+	P.actTrack = nil
+	P.actToken += 1
+	P.turboOn = false
+	P.turboSalida = nil
+	P.pausaDash = false
+	P.dashTrack = nil
+	P.espacio = nil
+	P.brazosOn = false
+	P.quieto = 0
+	P.sigAplicada = nil
+	P.sigVista = nil
+	P.atras.activo = false
+	P.atras.init = false
+	P.lat.activo = false
+	P.lat.init = false
+
+	if P.animate then
+		if P.animate.Parent then
+			pcall(function()
+				P.animate.Disabled = false
+			end)
+		end
+
+		P.animate = nil
+	end
+
+	if P.joint and P.c0Orig and P.joint.Parent then
+		if fade <= 0 then
+			pcall(function()
+				P.joint.C0 = P.c0Orig
+			end)
+
+			P.retorno = false
+		else
+			P.retorno = true
+			P.retornoVel = 3 / math.max(fade, 0.05)
+			P.retornoHasta = tick() + math.max(fade * 2, 0.4)
+		end
+	end
+end
+
+function Pose.PasoRetorno(dt)
+	if not P.retorno then return end
+
+	local rj, o = P.joint, P.c0Orig
+
+	if not rj or not o or not rj.Parent then
+		P.retorno = false
+
+		return
+	end
+
+	local nuevo = rj.C0:Lerp(o, 1 - math.exp(-P.retornoVel * math.clamp(dt, 1 / 240, 0.1)))
+
+	pcall(function()
+		rj.C0 = nuevo
+	end)
+
+	local cerca = (nuevo.Position - o.Position).Magnitude < 0.01
+		and nuevo.UpVector:Dot(o.UpVector) > 0.9999
+		and nuevo.LookVector:Dot(o.LookVector) > 0.9999
+
+	if cerca or tick() > P.retornoHasta then
+		pcall(function()
+			rj.C0 = o
+		end)
+
+		P.retorno = false
+	end
+end
+
+function Pose.Activacion(track, duracion)
+	P.actTrack = track
+	P.actHasta = tick() + duracion
+	P.actToken += 1
+
+	local token = P.actToken
+
+	task.delay(duracion + 0.6, function()
+		if P.actToken ~= token then return end
+
+		P.actTrack = nil
+
+		if track.IsPlaying then
+			pcall(function()
+				track:Stop(0.3)
+			end)
+		end
+	end)
+end
+
+function Pose.DashAnim(tipo)
+	local T = P.t
+	local t = (tipo == "der") and T.dq or T.sq
+
+	if not t then return end
+
+	if P.dashTrack and P.dashTrack ~= t then
+		PParar(P.dashTrack, 0.04)
+	end
+
+	if t.IsPlaying then
+		pcall(function()
+			t:Stop(0)
+		end)
+	end
+
+	PPararNormal(0.04)
+	PParar(T.tp, 0.04)
+
+	P.dashTrack = t
+	P.dashInicio = tick()
+	P.pausaDash = true
+
+	pcall(function()
+		t:Play(0.04, 1, POSE_DASH_VEL)
+	end)
+end
+
+function Pose.Actualizar(dt)
+	local vivo = P.cargado and _isActive and isFloating and not isSlamming
+		and humanoid ~= nil and humanoid.Parent ~= nil and humanoid.Health > 0
+		and rootPart ~= nil and rootPart.Parent ~= nil
+
+	if not vivo or EstaSuspendido() then
+		if P.activo then
+			Pose.Apagar(0.2)
+		end
+
+		Pose.PasoRetorno(dt)
+
+		return
+	end
+
+	if not P.activo then
+		Pose.Entrar()
+	end
+
+	dt = math.clamp(dt, 1 / 240, 0.1)
+
+	local ahora = tick()
+	local enDash = mega.activo or mega.agarre ~= nil
+
+	if P.actTrack then
+		if ahora < P.actHasta and not enDash then
+			return
+		end
+
+		local act = P.actTrack
+		local f = (ahora < P.actHasta) and 0.15 or POSE_SOLAPE
+
+		P.actTrack = nil
+		P.actToken += 1
+
+		pcall(function()
+			act:Stop(f)
+		end)
+
+		PMarcarFundido(f)
+	end
+
+	local escribiendo = UserInputService:GetFocusedTextBox() ~= nil
+	local cam = workspace.CurrentCamera
+	local md = humanoid.MoveDirection
+	local conInput = md.Magnitude > 0.05
+	local kw, ks, ka, kd = false, false, false, false
+
+	if conInput and cam then
+		local r = cam.CFrame.RightVector
+		local derecha = Vector3.new(r.X, 0, r.Z)
+
+		if derecha.Magnitude > 0.01 then
+			derecha = derecha.Unit
+
+			local adelante = Vector3.yAxis:Cross(derecha)
+			local f = md:Dot(adelante)
+			local s = md:Dot(derecha)
+
+			kw = f > POSE_UMBRAL_ENTRADA
+			ks = f < -POSE_UMBRAL_ENTRADA
+			kd = s > POSE_UMBRAL_ENTRADA
+			ka = s < -POSE_UMBRAL_ENTRADA
+		end
+	end
+
+	local subiendo = not escribiendo and isHoldingSpace
+	local bajando = not escribiendo
+		and (UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) or UserInputService:IsKeyDown(Enum.KeyCode.RightControl))
+	local mueve = conInput or subiendo or bajando
+	local shift = not escribiendo and UserInputService:IsKeyDown(Enum.KeyCode.LeftShift)
+
+	if shift and (mueve or not POSE_TURBO_SOLO_MOVIENDO) then
+		P.turboOn = true
+		P.turboSalida = nil
+	elseif P.turboOn then
+		P.turboSalida = P.turboSalida or ahora
+
+		if ahora - P.turboSalida > POSE_TURBO_SALIDA then
+			P.turboOn = false
+			P.turboSalida = nil
+		end
+	end
+
+	local poseMega = mega.agarre ~= nil or (mega.activo and dash.tipo == "adelante")
+	local dashLateral = mega.activo and mega.agarre == nil and dash.tipo ~= "adelante"
+	local modo = poseMega and "mega" or (P.turboOn and "turbo" or "normal")
+
+	if modo ~= P.modo then
+		PCambiarModo(modo)
+	end
+
+	if dashLateral and P.dashVisto ~= dash.t0 then
+		P.dashVisto = dash.t0
+
+		Pose.DashAnim(dash.tipo)
+	end
+
+	if P.pausaDash then
+		local t0 = ahora - P.dashInicio
+		local fin = (P.dashTrack == nil) or (t0 > 0.15 and not P.dashTrack.IsPlaying) or t0 > 3
+
+		if fin then
+			P.pausaDash = false
+			P.dashTrack = nil
+			P.sigAplicada = nil
+
+			PMarcarFundido(0.15)
+		end
+	end
+
+	if not P.pausaDash then
+		if modo == "normal" then
+			PNormalPaso(dt, kw, ks, ka, kd, subiendo, mueve)
+		elseif modo == "turbo" then
+			PTurboPaso()
+		else
+			PMegaPaso()
+		end
+	end
+
+	PC0Paso(dt, modo)
 end
 
 local ID_CAIDA_BASE = "rbxassetid://287325678"
@@ -3607,6 +4633,7 @@ end
 local function SetupCharacter(newCharacter)
 	estadosPrevios = {}
 	LimpiarConexionesPersonaje()
+	Pose.Destruir()
 	DestruirFuerzas()
 	FX.Cancelar()
 
@@ -3624,6 +4651,7 @@ local function SetupCharacter(newCharacter)
 		animImpacto = LoadAnim("rbxassetid://127236244922151", Enum.AnimationPriority.Action4, false)
 		animDespertar = LoadAnim("rbxassetid://83644153292302", Enum.AnimationPriority.Action4, false)
 
+		Pose.Cargar()
 	end
 
 	mega.activo = false
@@ -3655,6 +4683,7 @@ local function SetupCharacter(newCharacter)
 
 	table.insert(_charConns, humanoid.Died:Connect(function()
 		isFloating = false
+		Pose.Apagar(0)
 		ApagarFuerzas()
 		FX.Cancelar()
 	end))
@@ -3680,6 +4709,7 @@ local function ActivarAntigravedad()
 
 	humanoid:ChangeState(Enum.HumanoidStateType.Freefall)
 	EncenderFuerzas()
+	Pose.Entrar()
 
 	if enSuelo then
 		FX.Liberar()
@@ -3716,11 +4746,7 @@ local function ActivarAntigravedad()
 			animActiva:AdjustSpeed(2.5)
 		end
 
-		task.delay(duracionAnim, function()
-			if animActiva.IsPlaying then
-				animActiva:Stop(0.3)
-			end
-		end)
+		Pose.Activacion(animActiva, duracionAnim)
 	end
 end
 
@@ -3870,6 +4896,8 @@ function M.Start(Keys)
 			MegaPaso(dt)
 		end
 
+		Pose.Actualizar(dt)
+
 		if not _isActive or isSlamming or not humanoid or not rootPart or not humanoid.Parent then
 			return
 		end
@@ -3916,6 +4944,7 @@ function M.Stop()
 	dash.fin = 0
 
 	DetenerAnimacionesCustom(0)
+	Pose.Destruir()
 	RestaurarEstadosSuelo()
 	DestruirFuerzas()
 	FX.Destruir()
