@@ -92,7 +92,7 @@ local DELTA_V_REF = (POTENCIA_ASCENSO + 1) * ALTURA_DESPEGUE / TIEMPO_ASCENSO_DE
 local VIENTO_ACTIVO = true
 local VIENTO_VEL_MIN = 6
 local VIENTO_VEL_MAX = 240
-local VIENTO_RAYAS = 8
+local VIENTO_RAYAS = 4 -- v16: antes 8 (cada Trail se reconstruye cada frame)
 local VIENTO_VIDA = 0.3
 local VIENTO_LARGO_MAX = 28
 local DURACION_IMPACTO = 0.3
@@ -351,16 +351,27 @@ local mega = {
 
 local V4D = {}
 
+V4D.cache = { t = -1, api = nil }
+
 function V4D.Api()
+	-- v16: se consulta como mucho una vez por ~4 ms (antes: varias veces por frame, cada una con pcall)
+	local c = V4D.cache
+	local ahora = os.clock()
+
+	if ahora - c.t < 0.004 then return c.api end
+
+	c.t = ahora
+	c.api = nil
+
 	local api = rawget(ENV, "AFO_4DMODE_API")
 
 	if type(api) == "table" and type(api.IsActive) == "function" then
 		local ok, activo = pcall(api.IsActive)
 
-		if ok and activo == true then return api end
+		if ok and activo == true then c.api = api end
 	end
 
-	return nil
+	return c.api
 end
 
 function V4D.Activo()
@@ -1094,7 +1105,9 @@ end
 function GH.EstabilizarCuerpo()
 	local com = rootPart.AssemblyCenterOfMass
 
-	if com and EsFinito(com) and fuerzaAttach and fuerzaAttach.Parent == rootPart then
+	if com and EsFinito(com) and fuerzaAttach and fuerzaAttach.Parent == rootPart
+		and (not GH.comUlt or (com - GH.comUlt).Magnitude > 0.03) then
+		GH.comUlt = com
 		fuerzaAttach.WorldPosition = com
 	end
 
@@ -1275,7 +1288,7 @@ local function ActualizarFuerzas()
 	local subir = not escribiendo and UserInputService:IsKeyDown(Enum.KeyCode.Space)
 	local bajar = not escribiendo
 		and (UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) or UserInputService:IsKeyDown(Enum.KeyCode.RightControl))
-	local megaUp = GH.megaUp.activo
+	local megaUp = GH.megaUp.activo and subir -- v16: sin Space pulsado de verdad no hay mega subida
 		local vert = (subir and 1 or 0) - (bajar and 1 or 0)
 
 		if megaUp then
@@ -1316,6 +1329,10 @@ local function ActualizarFuerzas()
 				dirNueva = dirNueva.Magnitude > 0.01 and dirNueva.Unit or vObj.Unit
 
 				nuevaVel = dirNueva * math.max(vObj.Magnitude, rap - ACEL_EXCESO_VELOCIDAD * dt)
+
+				-- v16: el exceso (inercia de un dash) solo se conserva en horizontal; el eje vertical sigue tu
+				-- objetivo. Si no, tras un dash salias disparado hacia arriba aunque no quisieras subir.
+				nuevaVel = Vector3.new(nuevaVel.X, vel.Y + (vObj.Y - vel.Y) * suavizado, nuevaVel.Z)
 				aUsada = nil
 			else
 				nuevaVel = vel:Lerp(vObj, suavizado)
@@ -2757,6 +2774,9 @@ local function ObtenerSuspension()
 end
 
 local function EstaSuspendido()
+	-- v16: tambien cuenta como "suspendido" mientras el juego controla/repara el personaje (GH.externo)
+	if GH.externo then return true end
+
 	local api = ObtenerSuspension()
 	return api ~= nil and api.IsSuspended() == true
 end
@@ -3248,6 +3268,7 @@ local function PScrub(dt)
 		if not lt.init then
 			lt.init = true
 			lt.pos = lt.objetivo
+			lt.escrita = nil -- la pista se relanzo: hay que escribir la posicion de nuevo
 		end
 
 		if T.lat.Speed ~= 0 then
@@ -3265,9 +3286,13 @@ local function PScrub(dt)
 			lt.pos += (delta > 0) and paso or -paso
 		end
 
-		pcall(function()
-			T.lat.TimePosition = T.lat.Length * math.clamp(lt.pos, 0, 1)
-		end)
+		if lt.escrita ~= lt.pos then
+			lt.escrita = lt.pos
+
+			pcall(function()
+				T.lat.TimePosition = T.lat.Length * math.clamp(lt.pos, 0, 1)
+			end)
+		end
 	end
 end
 
@@ -3531,7 +3556,13 @@ local function PC0Paso(dt, modo)
 
 	local k = 1 - math.exp(-(POSE_VEL_C0[modo] or 10) * dt)
 
-	rj.C0 = rj.C0:Lerp(obj, k)
+	local actual = rj.C0
+	local nuevo = actual:Lerp(obj, k)
+
+	-- v16: no se reescribe el joint cada frame cuando ya convergio (escribir C0 fuerza recalcular el rig)
+	if (nuevo.Position - actual.Position).Magnitude > 1e-4 or nuevo.LookVector:Dot(actual.LookVector) < 0.999999 then
+		rj.C0 = nuevo
+	end
 end
 
 function Pose.BuscarJoint()
@@ -5635,6 +5666,13 @@ local function LimpiarConexionesPersonaje()
 	table.clear(_charConns)
 end
 
+function GH.CargarAnimaciones()
+	animVuelo = LoadAnim("rbxassetid://85623478299098", Enum.AnimationPriority.Action2, true)
+	animReSalto = LoadAnim("rbxassetid://75312251819975", Enum.AnimationPriority.Action3, false)
+	animImpacto = LoadAnim("rbxassetid://127236244922151", Enum.AnimationPriority.Action4, false)
+	animDespertar = LoadAnim("rbxassetid://83644153292302", Enum.AnimationPriority.Action4, false)
+end
+
 local function SetupCharacter(newCharacter)
 	estadosPrevios = {}
 	LimpiarConexionesPersonaje()
@@ -5651,13 +5689,15 @@ local function SetupCharacter(newCharacter)
 	animator = humanoid:WaitForChild("Animator", 3)
 
 	if animator then
-		animVuelo = LoadAnim("rbxassetid://85623478299098", Enum.AnimationPriority.Action2, true)
-		animReSalto = LoadAnim("rbxassetid://75312251819975", Enum.AnimationPriority.Action3, false)
-		animImpacto = LoadAnim("rbxassetid://127236244922151", Enum.AnimationPriority.Action4, false)
-		animDespertar = LoadAnim("rbxassetid://83644153292302", Enum.AnimationPriority.Action4, false)
+		GH.CargarAnimaciones()
 
 		Pose.Cargar()
 	end
+
+	GH.externo = false
+	GH.guard.joints = nil
+	GH.guard.ultPos = nil
+	GH.guard.estableDesde = nil
 
 	mega.activo = false
 	mega.agarre = nil
@@ -5962,6 +6002,298 @@ local function AlternarVuelo()
 	end
 end
 
+-- =====================================================================
+-- v16: GUARDIAN DE INTEGRIDAD. El sistema de vuelo no tenia forma de saber cuando el juego toma el control del
+-- personaje (animacion de kill/agarre, joints rotos o reconstruidos, personaje anclado, sentado, pegado a otro
+-- jugador...). Seguia empujando con LinearVelocity/AlignOrientation y reescribiendo el CFrame (anti-volteo) mientras
+-- el juego lo movia, y despues reanudaba con joints/pistas/estado viejos: el personaje se volvia loco.
+-- Ahora:
+--   1) cada INTEGRIDAD_INTERVALO se comprueba que el personaje este completo y bajo tu control;
+--   2) si no lo esta, el vuelo CEDE el control (fuerzas, gyro y poses apagados, sin tocar CFrame ni velocidad);
+--   3) solo cuando el personaje lleva REPARACION_ESTABLE segundos integro se hace una REPARACION COMPLETA:
+--      referencias, animaciones, poses, fuerzas, estado del humanoide y suavizados se reconstruyen y se reanuda.
+-- =====================================================================
+GH.externo = false
+GH.INTEGRIDAD_INTERVALO = 0.2
+GH.REPARACION_ESTABLE = 0.35
+GH.UMBRAL_TELEPORTE = 50
+GH.guard = { acc = 0, estableDesde = nil, ultPos = nil, joints = nil, motivo = nil }
+
+function GH.RegistrarJoints()
+	local lista = {}
+
+	if character then
+		for _, d in ipairs(character:GetDescendants()) do
+			if d:IsA("Motor6D") and d.Part0 and d.Part1 and d.Parent and d.Parent.Parent == character then
+				lista[#lista + 1] = { nombre = d.Name, padre = d.Parent.Name }
+			end
+		end
+	end
+
+	GH.guard.joints = lista
+end
+
+-- devuelve nil si todo esta bien, o el motivo por el que el personaje no esta integro / bajo control
+function GH.Integridad()
+	if not (character and character.Parent and humanoid and humanoid.Parent == character
+		and rootPart and rootPart.Parent == character) then
+		return "personaje"
+	end
+
+	if humanoid.Health <= 0 then return nil end
+
+	if character:FindFirstChild("HumanoidRootPart") ~= rootPart then return "raiz" end
+	if rootPart.Anchored then return "anclado" end
+	if humanoid.PlatformStand or humanoid.Sit then return "estado" end
+
+	local st = humanoid:GetState()
+
+	if st == Enum.HumanoidStateType.Seated or st == Enum.HumanoidStateType.Physics
+		or st == Enum.HumanoidStateType.Ragdoll or st == Enum.HumanoidStateType.FallingDown then
+		return "estado"
+	end
+
+	if humanoid:FindFirstChildOfClass("Animator") ~= animator then return "animator" end
+
+	-- joints: todos los Motor6D del rig deben existir y seguir uniendo partes del personaje
+	local joints = GH.guard.joints
+
+	if not joints then
+		GH.RegistrarJoints()
+		joints = GH.guard.joints
+	end
+
+	for i = 1, #joints do
+		local e = joints[i]
+		local padre = character:FindFirstChild(e.padre)
+		local j = padre and padre:FindFirstChild(e.nombre)
+
+		if not (j and j:IsA("Motor6D") and j.Part0 and j.Part1
+			and j.Part0:IsDescendantOf(character) and j.Part1:IsDescendantOf(character)) then
+			return "joints"
+		end
+	end
+
+	-- pegado a otro personaje (agarre / animacion de kill del juego)
+	for _, parte in ipairs(rootPart:GetConnectedParts(true)) do
+		if not parte:IsDescendantOf(character) then
+			local m = parte:FindFirstAncestorOfClass("Model")
+
+			if m and m:FindFirstChildOfClass("Humanoid") then
+				return "unido"
+			end
+		end
+	end
+
+	-- el juego reactivo los estados de suelo: se vuelven a bloquear
+	if humanoid:GetStateEnabled(Enum.HumanoidStateType.Running) then
+		BloquearEstadosSuelo()
+	end
+
+	return nil
+end
+
+-- Resincroniza solo los suavizados (teletransporte): sin reconstruir nada
+function GH.ResetSuavizados()
+	vuelo.wish = Vector3.zero
+	vuelo.rampa = 0
+	vuelo.ult = 0
+	dash.ult = tick()
+	GH.gyroYaw = nil
+	GH.gyroPitch = nil
+	GH.pitchMov = nil
+	GH.aimSuave = nil
+	GH.yawSuave = nil
+
+	if rootPart and rootPart.Parent then
+		rootPart.AssemblyAngularVelocity = Vector3.zero
+	end
+end
+
+-- REPARACION COMPLETA. Devuelve true si el vuelo pudo reanudarse.
+function GH.Reparar()
+	local g = GH.guard
+
+	g.estableDesde = nil
+	g.joints = nil
+	g.ultPos = nil
+
+	local ch = player.Character
+
+	if not ch or ch ~= character then return false end
+
+	local hum = ch:FindFirstChildOfClass("Humanoid")
+	local raiz = ch:FindFirstChild("HumanoidRootPart")
+
+	if not (hum and raiz) or hum.Health <= 0 then return false end
+
+	humanoid, rootPart = hum, raiz
+	animator = hum:FindFirstChildOfClass("Animator")
+
+	-- impulsos y estados internos viejos
+	if mega.agarre then SoltarAgarre() end
+	if mega.activo then TerminarMega() end
+
+	dash.fin = 0
+	dash.buffer = 0
+	dash.inerciaFin = 0
+	ascenso.dur = 0
+	GH.FinMegaSubida()
+	FX.Cancelar()
+
+	-- animaciones y poses: se descartan las viejas (restaura el C0 del joint si seguia vivo) y se cargan de cero
+	local viejas = { animVuelo, animReSalto, animImpacto, animDespertar }
+
+	for i = 1, 4 do
+		local t = viejas[i]
+
+		if t then
+			pcall(function()
+				t:Stop(0)
+				t:Destroy()
+			end)
+		end
+	end
+
+	animVuelo, animReSalto, animImpacto, animDespertar = nil, nil, nil, nil
+
+	Pose.Destruir()
+
+	if animator then
+		pcall(GH.CargarAnimaciones)
+		Pose.Cargar()
+	end
+
+	-- fuerzas nuevas (attachments, LinearVelocity, VectorForce y gyro)
+	estadosPrevios = {}
+	CrearFuerzas()
+	GH.ResetSuavizados()
+
+	rootPart.AssemblyLinearVelocity = Vector3.zero
+
+	pcall(function()
+		humanoid.PlatformStand = false
+		humanoid:ChangeState(Enum.HumanoidStateType.Freefall)
+	end)
+
+	BloquearEstadosSuelo()
+
+	GH.externo = false
+	GH.guard.motivo = nil
+
+	return true
+end
+
+function GH.Guardian(dt)
+	local g = GH.guard
+
+	if not isFloating then
+		GH.externo = false
+		g.estableDesde = nil
+		g.ultPos = nil
+
+		return
+	end
+
+	-- el modo 4D mueve a proposito el personaje real lejos (usa un clon): no es una intervencion del juego
+	if V4D.Activo() then
+		g.ultPos = nil
+
+		return
+	end
+
+	-- teletransporte (el juego reposiciono al personaje): se resincronizan los suavizados y se anula el giro
+	if not GH.externo and rootPart and rootPart.Parent and mega.agarre == nil then
+		local pos = rootPart.Position
+
+		if g.ultPos then
+			local rap = rootPart.AssemblyLinearVelocity.Magnitude
+
+			if (pos - g.ultPos).Magnitude > GH.UMBRAL_TELEPORTE + rap * math.clamp(dt, 1 / 60, 0.1) * 4 then
+				GH.ResetSuavizados()
+			end
+		end
+
+		g.ultPos = pos
+	end
+
+	g.acc += dt
+
+	if g.acc < GH.INTEGRIDAD_INTERVALO then return end
+
+	g.acc = 0
+
+	local motivo = GH.Integridad()
+
+	if motivo then
+		g.estableDesde = nil
+
+		if not GH.externo then
+			GH.externo = true
+			g.motivo = motivo
+			g.ultPos = nil
+		end
+
+		return
+	end
+
+	if GH.externo then
+		local ahora = tick()
+
+		g.estableDesde = g.estableDesde or ahora
+
+		if ahora - g.estableDesde >= GH.REPARACION_ESTABLE then
+			if not GH.Reparar() then
+				g.estableDesde = nil
+			end
+		end
+	end
+end
+
+-- v16: PERFILADOR. Activalo con  getgenv().AFO_GRAV_PROFILE = true  (o _G si no hay getgenv). Mide cada seccion del
+-- frame, la imprime cada 3 s (ms por frame, promedio y pico) y la marca en el MicroProfiler (Ctrl+F6) como "Grav_*".
+GH.prof = { acc = {}, pico = {}, n = 0, t0 = 0, desde = os.clock() }
+
+function GH.PB(nombre)
+	if ENV.AFO_GRAV_PROFILE ~= true then return end
+
+	debug.profilebegin("Grav_" .. nombre)
+	GH.prof.t0 = os.clock()
+end
+
+function GH.PE(nombre)
+	if ENV.AFO_GRAV_PROFILE ~= true then return end
+
+	local pf = GH.prof
+	local d = (os.clock() - pf.t0) * 1000
+
+	debug.profileend()
+
+	pf.acc[nombre] = (pf.acc[nombre] or 0) + d
+	pf.pico[nombre] = math.max(pf.pico[nombre] or 0, d)
+end
+
+function GH.PFrame()
+	if ENV.AFO_GRAV_PROFILE ~= true then return end
+
+	local pf = GH.prof
+
+	pf.n += 1
+
+	if os.clock() - pf.desde < 3 then return end
+
+	local partes = {}
+
+	for nombre, total in pairs(pf.acc) do
+		partes[#partes + 1] = string.format("%s %.2f/%.2f", nombre, total / pf.n, pf.pico[nombre] or 0)
+	end
+
+	table.sort(partes)
+	print("[Gravattack] ms por frame (prom/pico): " .. table.concat(partes, " | "))
+
+	pf.acc, pf.pico, pf.n, pf.desde = {}, {}, 0, os.clock()
+end
+
 function M.Start(Keys)
 	if Keys then
 		_keys = Keys
@@ -6045,7 +6377,7 @@ function M.Start(Keys)
 			-- TIEMPO_MEGA_SUBIDA, se activa el mega turbo hacia arriba (como en Fly)
 			GH.FinMegaSubida()
 
-			if EstaSuspendido() then
+			if EstaSuspendido() and not GH.externo then
 				CancelarSuspension()
 
 				isFloating = true
@@ -6073,10 +6405,22 @@ function M.Start(Keys)
 
 	table.insert(_conns, inputEndedConn)
 
+	table.insert(_conns, UserInputService.WindowFocusReleased:Connect(function()
+		GH.FinMegaSubida()
+		isHoldingSpace = false
+		GH.holdTimer = 0
+		GH.tSuelo = 0
+	end))
+
 	local renderConn = RunService.RenderStepped:Connect(function(dt)
 
+		GH.PB("FX")
 		FX.Render(dt)
+		GH.PE("FX")
+
+		GH.PB("Mira")
 		GH.ActualizarMira(dt)
+		GH.PE("Mira")
 
 		if GH.slamPrev and not isSlamming then
 			GH.lastSlamEndTime = tick()
@@ -6084,16 +6428,34 @@ function M.Start(Keys)
 
 		GH.slamPrev = isSlamming
 
+		GH.PB("Mega")
+
 		if _isActive then
 			RastrearAterrizaje()
 			MegaPaso(dt)
 		end
 
+		GH.PE("Mega")
+
+		GH.PB("Pose")
 		Pose.Actualizar(dt)
+		GH.PE("Pose")
 
 		if not _isActive or isSlamming or not humanoid or not rootPart or not humanoid.Parent then
 			return
 		end
+
+		-- v16: Space "atascado" (se solto con la ventana sin foco, etc.): disparaba la mega subida sin pulsar nada
+		if isHoldingSpace and not UserInputService:IsKeyDown(Enum.KeyCode.Space) then
+			GH.FinMegaSubida()
+			isHoldingSpace = false
+			GH.holdTimer = 0
+			GH.tSuelo = 0
+		end
+
+		GH.PB("Guardian")
+		GH.Guardian(dt)
+		GH.PE("Guardian")
 
 		local suspendido = EstaSuspendido()
 
@@ -6164,9 +6526,16 @@ function M.Start(Keys)
 		end
 
 		if isFloating then
+			GH.PB("Fuerzas")
 			ActualizarFuerzas()
+			GH.PE("Fuerzas")
+
+			GH.PB("Giro")
 			GH.ActualizarGiro(dt)
+			GH.PE("Giro")
 		end
+
+		GH.PFrame()
 	end)
 
 	table.insert(_conns, renderConn)
@@ -6186,6 +6555,7 @@ function M.Stop()
 	LimpiarConexionesPersonaje()
 
 	ENV.AFO_GRAVATTACK_API = nil
+	GH.externo = false
 	mega.activo = false
 	mega.agarre = nil
 	dash.fin = 0
