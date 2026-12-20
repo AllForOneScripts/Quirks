@@ -1,3 +1,4 @@
+-- Gravattack v20 (sobre v19: bloqueo con F portado de Fly: misma animacion y mismo comportamiento de respiracion)
 -- Gravattack v19 (sobre v18: optimizacion de rendimiento: escrituras a constraints solo si cambian, viento y estelas
 -- mas baratos, guardian mas liviano y perfilador eliminado)
 -- Gravattack v16 (sobre v15: inclinacion del cuerpo con el cursor, direccion de vuelo mas pulida y dash lateral con la pose lateral sostenida)
@@ -239,6 +240,20 @@ local estabaSuspendido = false
 
 local character, humanoid, rootPart, animator
 local animVuelo, animReSalto, animImpacto, animDespertar
+-- v20: BLOQUEO (tecla F), portado de Fly. Misma animacion (rbxassetid 107456513) y mismo comportamiento: arranca en
+-- INICIO_PERC de la pista a VEL_RAPIDO; al llegar a RESPIRO_PERC se frena a VEL_LENTO y la pista "respira" oscilando
+-- entre OSCILA_MIN y OSCILA_MIN + OSCILA_RANGE. Se corta al soltar F, al recibir dano o al empezar un dash / mega subida.
+GH.TECLA_BLOQUEO = Enum.KeyCode.F
+GH.BLOQ = {
+	ACTIVO = true,
+	INICIO_PERC = 0.25,
+	RESPIRO_PERC = 0.40,
+	OSCILA_MIN = 0.475,
+	OSCILA_RANGE = 0.025,
+	VEL_RAPIDO = 4,
+	VEL_LENTO = 0.5,
+}
+
 local Pose = {}
 
 local fuerzaAttach, fuerzaVel, antiGravedad = nil, nil, nil
@@ -718,6 +733,13 @@ local AJUSTES = {
 			get = function() return GH.AIM_PITCH_MAX end, set = function(v) GH.AIM_PITCH_MAX = v end },
 	{ id = "VIENTO_ACTIVO", nombre = "Hilos de viento al subir/bajar", tipo = "bool",
 			get = function() return VIENTO_ACTIVO end, set = function(v) VIENTO_ACTIVO = v end },
+	{ id = "BLOQUEO_ACTIVO", nombre = "Bloqueo con F (animación de block de Fly)", tipo = "bool",
+			get = function() return GH.BLOQ.ACTIVO end,
+			set = function(v)
+				GH.BLOQ.ACTIVO = v
+
+				if not v then Pose.DetenerBloqueo(0) end
+			end },
 	{ id = "AGARRE_SOLTAR_RETROCEDER", nombre = "Soltar agarre al retroceder", tipo = "bool",
 			get = function() return AGARRE_SOLTAR_RETROCEDER end, set = function(v) AGARRE_SOLTAR_RETROCEDER = v end },
 	{ id = "AGARRE_ACTIVO", nombre = "Agarre al objetivo tras el impulso", tipo = "bool",
@@ -2972,6 +2994,7 @@ local POSE_IDS = {
 	mega_base = "rbxassetid://180435571",
 	sq_anim = "rbxassetid://82718659527221",
 	dq_anim = "rbxassetid://93831708296422",
+	bloqueo = "rbxassetid://107456513",
 }
 
 local POSE_SOLAPE = 0.3
@@ -3060,6 +3083,8 @@ local P = {
 	conAjenas = nil,
 	barrido = 0,
 }
+
+P.bloq = { activo = false, estado = "MOVING" }
 
 local function PTrack(id, prioridad, looped)
 	if not animator then return nil end
@@ -3699,6 +3724,13 @@ function Pose.Cargar()
 	T.mbase = PTrack(POSE_IDS.mega_base, A3, true)
 	T.sq = PTrack(POSE_IDS.sq_anim, A4, false)
 	T.dq = PTrack(POSE_IDS.dq_anim, A4, false)
+	T.bl = PTrack(POSE_IDS.bloqueo, A4, true)
+
+	if T.bl then
+		pcall(function()
+			T.bl:Play(0, 0, 0)
+		end)
+	end
 
 	Pose.BuscarJoint()
 
@@ -3737,6 +3769,7 @@ function Pose.Destruir()
 	P.c0Orig = nil
 	P.cargado = false
 	P.activo = false
+	P.bloq.activo = false
 	P.modo = nil
 	P.retorno = false
 	P.actTrack = nil
@@ -3763,6 +3796,7 @@ function Pose.Entrar()
 	Pose.BuscarJoint()
 
 	P.activo = true
+	P.bloq.activo = false
 	P.modo = nil
 	P.retorno = false
 	P.turboOn = false
@@ -3831,6 +3865,7 @@ function Pose.Apagar(fade)
 	end
 
 	P.activo = false
+	P.bloq.activo = false
 	P.modo = nil
 	P.actTrack = nil
 	P.actToken += 1
@@ -3924,6 +3959,8 @@ function Pose.Activacion(track, duracion)
 end
 
 function Pose.DashAnim(tipo)
+	Pose.DetenerBloqueo(0.05)
+
 	local T = P.t
 	local t = (tipo == "der") and T.dq or T.sq
 
@@ -3951,6 +3988,88 @@ function Pose.DashAnim(tipo)
 	end)
 
 	GH.SuavizarFinal(t, GH.FADE_FIN_ANIM)
+end
+
+-- v20: BLOQUEO (F). Solo en el modo normal de vuelo (no durante dash, agarre, mega subida, aplastar ni activacion).
+function Pose.PuedeBloquear()
+	return GH.BLOQ.ACTIVO and P.cargado and P.activo and P.modo == "normal"
+		and not P.pausaDash and not P.actTrack and not GH.megaUp.activo
+		and not mega.activo and mega.agarre == nil and not isSlamming and not EstaSuspendido()
+end
+
+function Pose.IniciarBloqueo()
+	local b, t = P.bloq, P.t.bl
+
+	if b.activo or not t or not Pose.PuedeBloquear() then return end
+
+	-- como Fly (stopArmAnimation): los brazos de reposo se apagan y no vuelven mientras bloqueas
+	PParar(P.t.bra, POSE_N.TIEMPO_TRANSICION)
+	P.brazosOn = false
+	P.quieto = 0
+
+	b.activo = true
+	b.estado = "MOVING"
+
+	local largo = t.Length > 0 and t.Length or 1
+
+	pcall(function()
+		t:Play(0, 1, GH.BLOQ.VEL_RAPIDO)
+	end)
+
+	pcall(function()
+		t.TimePosition = largo * GH.BLOQ.INICIO_PERC
+	end)
+end
+
+function Pose.DetenerBloqueo(fade)
+	local b = P.bloq
+
+	if not b.activo then return end
+
+	b.activo = false
+
+	-- al volver al movimiento normal se reevalua la pose de teclas desde cero
+	P.sigAplicada = nil
+	P.sigVista = nil
+	P.quieto = 0
+
+	local t = P.t.bl
+
+	if t then
+		pcall(function()
+			t:Stop(fade or 0)
+		end)
+	end
+end
+
+function Pose.PasoBloqueo()
+	local b, t = P.bloq, P.t.bl
+
+	if not b.activo then return end
+
+	-- F soltada sin que llegara InputEnded (ventana sin foco, etc.) o pista detenida por otro sistema
+	if not t or not t.IsPlaying or not UserInputService:IsKeyDown(GH.TECLA_BLOQUEO) then
+		Pose.DetenerBloqueo(0)
+
+		return
+	end
+
+	local largo = t.Length > 0 and t.Length or 1
+	local B = GH.BLOQ
+
+	if b.estado == "MOVING" then
+		if t.TimePosition >= largo * B.RESPIRO_PERC then
+			b.estado = "BREATHING"
+
+			pcall(function()
+				t:AdjustSpeed(B.VEL_LENTO)
+			end)
+		end
+	else
+		pcall(function()
+			t.TimePosition = largo * (B.OSCILA_MIN + B.OSCILA_RANGE * math.sin(os.clock() * 2))
+		end)
+	end
 end
 
 function Pose.Actualizar(dt)
@@ -4059,6 +4178,10 @@ function Pose.Actualizar(dt)
 	local poseSubida = GH.megaUp.activo
 	local modo = poseMega and "mega" or (poseSubida and "megaup" or (P.turboOn and "turbo" or "normal"))
 
+	if P.bloq.activo and (modo ~= "normal" or mega.activo or mega.agarre ~= nil or P.pausaDash) then
+		Pose.DetenerBloqueo(0.1)
+	end
+
 	if modo ~= P.modo then
 		PCambiarModo(modo)
 	end
@@ -4084,7 +4207,13 @@ function Pose.Actualizar(dt)
 
 	if not P.pausaDash then
 		if modo == "normal" then
-			PNormalPaso(dt, kw, ks, ka, kd, subiendo, mueve)
+			if P.bloq.activo then
+				-- bloqueando: la pista de bloqueo manda (como Fly, que no reevalua el movimiento mientras bloqueas)
+				Pose.PasoBloqueo()
+				PScrub(dt)
+			else
+				PNormalPaso(dt, kw, ks, ka, kd, subiendo, mueve)
+			end
 		elseif modo == "turbo" then
 			PTurboPaso()
 		elseif modo == "megaup" then
@@ -5817,6 +5946,7 @@ local function SetupCharacter(newCharacter)
 	table.insert(_charConns, humanoid.HealthChanged:Connect(function(health)
 		if health < lastHealth then
 			lastDamageTime = tick()
+			Pose.DetenerBloqueo(0.1)
 		end
 
 		lastHealth = health
@@ -6449,12 +6579,18 @@ function M.Start(Keys)
 			if not EstaSuspendido() then
 				IniciarDash(TipoDashPorTeclas())
 			end
+		elseif kc == GH.TECLA_BLOQUEO then
+			Pose.IniciarBloqueo()
 		end
 	end)
 
 	table.insert(_conns, inputBeganConn)
 
 	local inputEndedConn = UserInputService.InputEnded:Connect(function(input)
+		if input.KeyCode == GH.TECLA_BLOQUEO then
+			Pose.DetenerBloqueo(0)
+		end
+
 		if input.KeyCode == Enum.KeyCode.Space then
 			GH.FinMegaSubida()
 			isHoldingSpace = false
