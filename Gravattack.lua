@@ -960,6 +960,10 @@ local function EncenderFuerzas()
 	fuerzaVel.Enabled = true
 end
 
+function GH.DashLateralActivo()
+	return mega.agarre == nil and tick() < dash.fin and (dash.tipo == "izq" or dash.tipo == "der")
+end
+
 function GH.ActualizarGiro(dt)
 	if not (humanoid and rootPart) then return end
 
@@ -991,11 +995,13 @@ function GH.ActualizarGiro(dt)
 	if mega.agarre then
 		dir = mega.agarre.vel
 		rapido = true
-	elseif tick() < dash.fin then
+	elseif tick() < dash.fin and not GH.DashLateralActivo() then
 		dir = dash.dir
 		rapido = true
 	else
-		dir = GH.DireccionMira()
+		-- v16: en un dash lateral el cuerpo NO gira hacia el lado: sigue mirando hacia donde apunta la mira
+		-- (sin inclinacion, porque el desplazamiento es horizontal)
+		dir = GH.DashLateralActivo() and (GH.yawSuave or GH.DireccionMira()) or GH.DireccionMira()
 	end
 
 	if not (dir and EsFinito(dir)) then return end
@@ -1015,7 +1021,7 @@ function GH.ActualizarGiro(dt)
 	-- v12: yaw. Fuera de impulsos se usa la direccion horizontal suavizada de la mira (estable, sin saltos en el cenit).
 	-- En dash/agarre se usa la direccion del impulso; si es casi vertical, se mantiene el yaw de la mira.
 	local yx, yz = dir.X, dir.Z
-	local impulso = mega.agarre ~= nil or tick() < dash.fin
+	local impulso = mega.agarre ~= nil or (tick() < dash.fin and not GH.DashLateralActivo())
 
 	if not impulso or (yx * yx + yz * yz) < 0.04 then
 		local yv = GH.yawSuave
