@@ -1,3 +1,4 @@
+-- Gravattack v12 (sobre v11: giro estable con AlignOrientation + anti-volteo, viento desde el cuerpo, dash sin frenazo final)
 -- Gravattack v11: dash con control lateral, el vuelo solo se apaga con la tecla de vuelo,
 -- mega turbo hacia arriba estilo Fly (mantener Space) y anti-tambaleo.
 local M = {}
@@ -177,16 +178,22 @@ local GH = {
 		DASH_VEL_LATERAL = 80,
 		-- v11: false = el vuelo SOLO se apaga con la tecla de vuelo (no aterriza ni se apaga al chocar con el suelo)
 		AUTO_ATERRIZAR = false,
+		-- v12: al apagar el vuelo con la tecla estando a esta altura (studs) o mas sobre el suelo, en vez de caer normal
+		-- se ejecuta la caida epica de v5. 0 = desactivado
+		ALTURA_CAIDA_EPICA_APAGAR = 45,
 		-- v11: aplica la fuerza de velocidad en el centro de masa y anula el balanceo (pitch/roll) del cuerpo
 		ANTI_TAMBALEO = true,
 		megaUp = { activo = false, t = 0 },
-	VELOCIDAD_SALIDA_DASH = 70,
+	VELOCIDAD_SALIDA_DASH = 70,       -- v12: ahora es solo el MINIMO; la salida real es dinamica (ver FACTOR_SALIDA_DASH)
+	FACTOR_SALIDA_DASH = 1.15,        -- v12: salida del dash = velocidad de vuelo actual (x boost si Shift) x este factor
+	FACTOR_SALIDA_ENTRADA = 0.6,      -- v12: ademas nunca sale por debajo de esta fraccion de la velocidad con la que entraste
 	ACEL_INERCIA_DASH = 10,
 	INERCIA_DASH = 2.2,
-	INERCIA_ARRASTRE = 1.7,
+	INERCIA_ARRASTRE = 1.0,           -- v12: antes 1.7 (frenaba demasiado fuerte al terminar el dash sin teclas)
 	VEL_SUBIR = 220,                  -- velocidad vertical al mantener Space (studs/s)
 	VEL_BAJAR = 300,                  -- velocidad vertical al mantener Ctrl (studs/s)
 	AIM_PITCH_CURSOR = false,         -- false: el pitch sale de la camara (se puede subir/bajar sin shiftlock)
+	GYRO_RESPUESTA = 60,              -- v12: Responsiveness del AlignOrientation (5-200). Reemplaza al BodyGyro (P/D fijos, inestable)
 	GYRO_P = 600000,
 	GYRO_D = 2500,
 	GYRO_MAX_TORQUE = 1000000,
@@ -619,6 +626,8 @@ local AJUSTES = {
 		get = function() return GH.DASH_VEL_LATERAL end, set = function(v) GH.DASH_VEL_LATERAL = v end },
 	{ id = "AUTO_ATERRIZAR", nombre = "Apagar el vuelo solo al tocar el suelo", tipo = "bool",
 		get = function() return GH.AUTO_ATERRIZAR end, set = function(v) GH.AUTO_ATERRIZAR = v end },
+	{ id = "ALTURA_CAIDA_EPICA_APAGAR", nombre = "Caída épica al apagar el vuelo desde esta altura (studs, 0 = apagado)", tipo = "number", min = 0, max = 500,
+		get = function() return GH.ALTURA_CAIDA_EPICA_APAGAR end, set = function(v) GH.ALTURA_CAIDA_EPICA_APAGAR = v end },
 	{ id = "ANTI_TAMBALEO", nombre = "Estabilizar el cuerpo en vuelo (anti-tambaleo)", tipo = "bool",
 		get = function() return GH.ANTI_TAMBALEO end, set = function(v) GH.ANTI_TAMBALEO = v end },
 	{ id = "ACEL_VERTICAL_FRENAR_SOSTENIENDO", nombre = "Freno de subida (Space mantenido)", tipo = "number", min = 0.5, max = 100,
@@ -727,7 +736,7 @@ end
 function GH.GiroApagar()
 	if GH.gyro then
 		pcall(function()
-			GH.gyro.MaxTorque = Vector3.zero
+			GH.gyro.Enabled = false
 		end)
 	end
 
@@ -744,6 +753,43 @@ function GH.GiroApagar()
 	end
 end
 
+-- v12: el BodyGyro (P=600000 / D=2500 fijos, sin importar la masa del personaje) se volvia inestable con
+-- accesorios/herramientas o picos de lag y el cuerpo giraba sin control. AlignOrientation es un constraint
+-- estable (Responsiveness) e independiente de la masa.
+function GH.CrearGiro()
+	if not rootPart then return end
+
+	if GH.gyro then
+		pcall(function() GH.gyro:Destroy() end)
+		GH.gyro = nil
+	end
+
+	if GH.giroAttach then
+		pcall(function() GH.giroAttach:Destroy() end)
+		GH.giroAttach = nil
+	end
+
+	local att = Instance.new("Attachment")
+	att.Name = "AFO_GiroAttach"
+	att.Parent = rootPart
+
+	local g = Instance.new("AlignOrientation")
+	g.Name = "AFO_GravGyro"
+	g.Mode = Enum.OrientationAlignmentMode.OneAttachment
+	g.Attachment0 = att
+	g.AlignType = Enum.AlignType.AllAxes
+	g.RigidityEnabled = false
+	g.MaxTorque = 1e9
+	g.MaxAngularVelocity = math.huge
+	g.Responsiveness = GH.GYRO_RESPUESTA
+	g.CFrame = rootPart.CFrame.Rotation
+	g.Enabled = false
+	g.Parent = rootPart
+
+	GH.giroAttach = att
+	GH.gyro = g
+end
+
 local function DestruirFuerzas()
 	GH.GiroApagar()
 
@@ -753,6 +799,14 @@ local function DestruirFuerzas()
 		end)
 
 		GH.gyro = nil
+	end
+
+	if GH.giroAttach then
+		pcall(function()
+			GH.giroAttach:Destroy()
+		end)
+
+		GH.giroAttach = nil
 	end
 
 	if antiGravedad then antiGravedad:Destroy() end
@@ -789,16 +843,7 @@ local function CrearFuerzas()
 	fuerzaVel.Enabled = false
 	fuerzaVel.Parent = rootPart
 
-	local g = Instance.new("BodyGyro")
-
-	g.Name = "AFO_GravGyro"
-	g.P = GH.GYRO_P
-	g.D = GH.GYRO_D
-	g.MaxTorque = Vector3.zero
-	g.CFrame = rootPart.CFrame
-	g.Parent = rootPart
-
-	GH.gyro = g
+	GH.CrearGiro()
 end
 
 local estadosVuelo = {
@@ -858,9 +903,18 @@ local function EncenderFuerzas()
 end
 
 function GH.ActualizarGiro(dt)
+	if not (humanoid and rootPart) then return end
+
+	-- v12: autocuracion. Antes, si el gyro desaparecia o quedaba mal enlazado, esta funcion hacia "return" en
+	-- silencio y el cuerpo dejaba de obedecer tus direcciones hasta reactivar el vuelo.
 	local g = GH.gyro
 
-	if not (g and g.Parent == rootPart and humanoid and rootPart) then return end
+	if not (g and g.Parent == rootPart and g.Attachment0 and g.Attachment0.Parent == rootPart) then
+		GH.CrearGiro()
+		g = GH.gyro
+
+		if not g then return end
+	end
 
 	if humanoid.AutoRotate then
 		GH.autoRotatePrev = true
@@ -870,11 +924,8 @@ function GH.ActualizarGiro(dt)
 		end)
 	end
 
-	local T = GH.GYRO_MAX_TORQUE
-
-	g.P = GH.GYRO_P
-	g.D = GH.GYRO_D
-	g.MaxTorque = Vector3.new(T, T, T)
+	g.Enabled = true
+	g.Responsiveness = GH.GYRO_RESPUESTA
 
 	local dir
 	local rapido = false
@@ -893,14 +944,41 @@ function GH.ActualizarGiro(dt)
 
 	local rl = rootPart.CFrame.LookVector
 
+	if GH.gyroYaw ~= GH.gyroYaw then
+		GH.gyroYaw = nil
+	end
+
 	if not GH.gyroYaw then
 		GH.gyroYaw = math.atan2(-rl.X, -rl.Z)
 	end
 
 	local cur = GH.gyroYaw
 
-	if math.sqrt(dir.X * dir.X + dir.Z * dir.Z) > 0.05 then
-		local ty = math.atan2(-dir.X, -dir.Z)
+	-- v12: direccion horizontal para el yaw. Si la mira/dash es casi vertical, la parte horizontal es ~0 y antes
+	-- el cuerpo simplemente dejaba de girar. Ahora se usa el yaw de la camara (con su UpVector si mira recto
+	-- arriba/abajo) para seguir obedeciendo.
+	local yx, yz = dir.X, dir.Z
+
+	if yx * yx + yz * yz < 0.04 then
+		local cam = workspace.CurrentCamera
+
+		if cam then
+			local cl, cu = cam.CFrame.LookVector, cam.CFrame.UpVector
+			local f = Vector3.new(cl.X, 0, cl.Z)
+
+			if f.Magnitude < 0.2 then
+				f = Vector3.new(cu.X, 0, cu.Z) * (cl.Y > 0 and -1 or 1)
+			end
+
+			if f.Magnitude > 0.01 then
+				f = f.Unit
+				yx, yz = f.X, f.Z
+			end
+		end
+	end
+
+	if math.sqrt(yx * yx + yz * yz) > 0.05 then
+		local ty = math.atan2(-yx, -yz)
 		local diff = (ty - cur + math.pi) % (2 * math.pi) - math.pi
 		local rate = rapido and (GH.GIRO_RATE * 0.67) or GH.GIRO_RATE
 		local maxR = rapido and (GH.GIRO_MAX * 0.65) or GH.GIRO_MAX
@@ -914,7 +992,15 @@ function GH.ActualizarGiro(dt)
 	GH.gyroYaw = cur
 
 	if cur == cur then
-		g.CFrame = CFrame.new(rootPart.Position) * CFrame.Angles(0, cur, 0)
+		-- v12: red de seguridad anti-volteo. El HumanoidRootPart SIEMPRE debe estar vertical (la inclinacion
+		-- visual de las poses va por RootJoint.C0). Si se inclino mas de ~30 grados (el "giro de rombo"), se
+		-- endereza al instante y se anula el giro residual.
+		if rootPart.CFrame.UpVector.Y < 0.86 then
+			rootPart.AssemblyAngularVelocity = Vector3.zero
+			rootPart.CFrame = CFrame.new(rootPart.Position) * CFrame.Angles(0, cur, 0)
+		end
+
+		g.CFrame = CFrame.Angles(0, cur, 0)
 	end
 end
 
@@ -973,6 +1059,7 @@ local function ActualizarFuerzas()
 	local velActual = rootPart.AssemblyLinearVelocity
 
 	if mega.agarre then
+		vuelo.ult = tick()
 		fuerzaVel.VectorVelocity = mega.agarre.vel
 		fuerzaVel.MaxAxesForce = Vector3.new(masa * ACEL_DASH, masa * ACEL_DASH, masa * ACEL_DASH)
 		return
@@ -1017,6 +1104,10 @@ local function ActualizarFuerzas()
 				vDash = vDash + lado * (quiere * GH.DASH_VEL_LATERAL)
 			end
 		end
+
+		-- v12: se mantiene fresco el reloj del vuelo; si no, el primer frame tras el dash veia dt>0.25 y
+		-- reiniciaba rampa/deseo (arranque lento justo al terminar el dash)
+		vuelo.ult = ahora
 
 		fuerzaVel.VectorVelocity = vDash
 		fuerzaVel.MaxAxesForce = Vector3.new(masa * ACEL_DASH, masa * ACEL_DASH, masa * ACEL_DASH)
@@ -1963,19 +2054,52 @@ do
 
 	E.viento = { rayas = {}, fase = 0 }
 
-	local function CrearRayaViento(i)
-		local parte = NuevaParte("VientoRaya")
-		parte.Size = Vector3.new(0.2, 0.2, 0.2)
+	-- v12: los hilos de viento nacen DENTRO de las partes reales del cuerpo (cabeza, manos, pies, torso...).
+	-- Antes eran partes sueltas en un anillo alrededor del personaje (con posicion tomada en otro momento del frame),
+	-- por eso no salian "perfectamente" del cuerpo. Un Trail dentro de la propia parte sigue al hueso exacto.
+	local PARTES_VIENTO = {
+		"Head", "LeftHand", "RightHand", "LeftFoot", "RightFoot", "UpperTorso", "LeftLowerArm", "RightLowerArm",
+		"LeftLowerLeg", "RightLowerLeg", "LowerTorso",
+		"Torso", "Left Arm", "Right Arm", "Left Leg", "Right Leg",
+	}
+
+	function E.LimpiarViento()
+		local v = E.viento
+
+		for _, r in ipairs(v.rayas) do
+			pcall(function() r.estela:Destroy() end)
+			pcall(function() r.a0:Destroy() end)
+			pcall(function() r.a1:Destroy() end)
+		end
+
+		v.rayas = {}
+		v.encendido = false
+		v.char = nil
+	end
+
+	local function PersonajeViento()
+		local clon = V4D.RaizClon()
+
+		if clon and clon.Parent then return clon.Parent end
+
+		return character
+	end
+
+	local function CrearRayaViento(parte, i)
+		local mitad = math.clamp(math.min(parte.Size.X, parte.Size.Z) * 0.35, 0.1, 0.45)
 
 		local a0 = Instance.new("Attachment")
-		a0.Position = Vector3.new(0, 0.22, 0)
+		a0.Name = "AFO_VientoA0"
+		a0.Position = Vector3.new(-mitad, 0, 0)
 		a0.Parent = parte
 
 		local a1 = Instance.new("Attachment")
-		a1.Position = Vector3.new(0, -0.22, 0)
+		a1.Name = "AFO_VientoA1"
+		a1.Position = Vector3.new(mitad, 0, 0)
 		a1.Parent = parte
 
 		local estela = Instance.new("Trail")
+		estela.Name = "AFO_VientoTrail"
 		estela.Attachment0 = a0
 		estela.Attachment1 = a1
 		estela.Lifetime = VIENTO_VIDA
@@ -1996,10 +2120,9 @@ do
 
 		return {
 			parte = parte,
+			a0 = a0,
+			a1 = a1,
 			estela = estela,
-			ang = (i - 1) / VIENTO_RAYAS * math.pi * 2,
-			radio = 1.5 + 1.8 * ((azar * 7) % 1),
-			altura = -1.4 + 3.0 * ((azar * 13) % 1),
 			vidaMul = 0.7 + 0.5 * ((azar * 5) % 1),
 			activo = false,
 			opacidad = -1,
@@ -2032,13 +2155,39 @@ do
 			return
 		end
 
-		v.encendido = true
+		local char = PersonajeViento()
+		local valido = v.char == char and #v.rayas > 0
 
-		if #v.rayas == 0 then
-			for i = 1, VIENTO_RAYAS do
-				v.rayas[i] = CrearRayaViento(i)
+		if valido then
+			for _, r in ipairs(v.rayas) do
+				if not (r.parte.Parent and r.a0.Parent and r.estela.Parent) then
+					valido = false
+					break
+				end
 			end
 		end
+
+		if not valido then
+			E.LimpiarViento()
+
+			if not char then return end
+
+			v.char = char
+
+			for _, nombre in ipairs(PARTES_VIENTO) do
+				if #v.rayas >= VIENTO_RAYAS then break end
+
+				local p = char:FindFirstChild(nombre)
+
+				if p and p:IsA("BasePart") then
+					v.rayas[#v.rayas + 1] = CrearRayaViento(p, #v.rayas + 1)
+				end
+			end
+
+			if #v.rayas == 0 then return end
+		end
+
+		v.encendido = true
 
 		local k = math.clamp((rapidez - VIENTO_VEL_MIN) / math.max(VIENTO_VEL_MAX - VIENTO_VEL_MIN, 1), 0, 1)
 
@@ -2046,13 +2195,8 @@ do
 
 		local opacidad = 0.82 - 0.55 * k
 		local ancho = 0.45 + 0.55 * k
-		local base = V4D.PosRaiz() or rootPart.Position
 
 		for _, r in ipairs(v.rayas) do
-			local ang = r.ang + v.fase
-
-			r.parte.CFrame = CFrame.new(base + Vector3.new(math.cos(ang) * r.radio, r.altura, math.sin(ang) * r.radio))
-
 			if not r.activo then
 				r.estela.Enabled = true
 				r.activo = true
@@ -2462,6 +2606,7 @@ do
 	function FX.Destruir()
 		E.impulso.activo = false
 		E.subida.activo = false
+		E.LimpiarViento()
 		E.viento = { rayas = {}, fase = 0 }
 		E.anillosElec = {}
 		E.poolAnillos = {}
@@ -5048,11 +5193,17 @@ local function RevisarImpactoSuelo(dt)
 
 	-- v11: el vuelo NO se apaga solo: se corta el impulso y queda el efecto de impacto
 	if not GH.AUTO_ATERRIZAR then
+		local yInicio = dash.y0 or rootPart.Position.Y
+
 		TerminarMega()
 
 		rootPart.AssemblyLinearVelocity = Vector3.new(vel.X, 0, vel.Z)
 
-		EfectosAterrizaje(suelo + Vector3.new(0, 0.05, 0), velocidad)
+		-- v12: efecto visual de la caida epica de v5 (polvo, onda, crater, sonido), SIN animacion y sin tocar el vuelo.
+		-- La intensidad crece con lo que bajaste en la picada (como en v5: altura * 0.5).
+		local caida = math.clamp(yInicio - suelo.Y, 0, ALTURA_CAIDA_MAX)
+
+		EfectosAterrizaje(suelo + Vector3.new(0, 0.05, 0), math.clamp(math.max(velocidad, caida * 0.5), 22, 150))
 
 		return true
 	end
@@ -5163,9 +5314,24 @@ function IniciarDash(tipo)
 	dash.tipo = tipo
 	dash.dir = dir
 	dash.t0 = ahora
+	dash.y0 = rootPart.Position.Y
 	dash.ult = ahora
 	dash.dur = math.max(duracion, 0.2)
-	dash.v0, dash.c = ResolverImpulso(distancia, dash.dur, GH.VELOCIDAD_SALIDA_DASH)
+	-- v12: velocidad de salida DINAMICA. Nunca queda por debajo de la velocidad de crucero actual (con boost si
+	-- Shift esta pulsado) ni de una fraccion de la velocidad de entrada, asi el dash no termina mas lento que volar.
+	local crucero = VELOCIDAD_VUELO
+		* ((UserInputService:GetFocusedTextBox() == nil and UserInputService:IsKeyDown(Enum.KeyCode.LeftShift)) and VELOCIDAD_BOOST or 1)
+	local entrada = rootPart.AssemblyLinearVelocity.Magnitude
+	local vSalida = math.max(
+		GH.VELOCIDAD_SALIDA_DASH,
+		crucero * GH.FACTOR_SALIDA_DASH,
+		entrada * GH.FACTOR_SALIDA_ENTRADA
+	)
+
+	-- limite: no superar la velocidad media del dash (si no, la curva no tiene solucion con esa distancia)
+	vSalida = math.min(vSalida, distancia / dash.dur * 0.95)
+
+	dash.v0, dash.c = ResolverImpulso(distancia, dash.dur, vSalida)
 	dash.fin = ahora + dash.dur
 	dash.inerciaFin = dash.fin + GH.INERCIA_DASH
 	dash.sinSuelo = dash.fin + 0.4
@@ -5601,6 +5767,56 @@ local function DesactivarVuelo(frenar)
 	end
 end
 
+-- v12: al apagar el vuelo con la tecla a ALTURA_CAIDA_EPICA_APAGAR studs o mas del suelo, en vez de caer normal se
+-- ejecuta la caida epica de v5 (lineas de caida + descenso al suelo + aterrizaje epico). Devuelve true si la ejecuto.
+function GH.CaidaEpicaAlApagar()
+	if GH.ALTURA_CAIDA_EPICA_APAGAR <= 0 then return false end
+	if isSlamming or not isFloating or not (rootPart and humanoid and character) or not _isActive then return false end
+	if humanoid.Health <= 0 or V4D.Activo() then return false end
+
+	local suelo, hayJugador = BuscarSueloSeguro(rootPart, character)
+
+	if hayJugador or not suelo then return false end
+
+	local altura = rootPart.Position.Y - suelo.Y
+
+	if altura < GH.ALTURA_CAIDA_EPICA_APAGAR or altura < ALTURA_MIN_EPICA then return false end
+
+	isSlamming = true
+	isFloating = false
+	GH.FinMegaSubida()
+	GH.holdTimer = 0
+	GH.tSuelo = 0
+	GH.despegado = true
+
+	CancelarSuspension()
+	DetenerAnimacionesCustom(0.1)
+
+	if mega.agarre then
+		SoltarAgarre()
+	end
+
+	if mega.activo then
+		TerminarMega()
+	end
+
+	ApagarFuerzas()
+	FX.Cancelar()
+
+	pcall(FX.CaidaMega, rootPart.Position, suelo, altura)
+
+	if not CaidaEpica(altura, suelo) then
+		-- sin caida epica: cae normal
+		isSlamming = false
+
+		pcall(function()
+			humanoid:ChangeState(Enum.HumanoidStateType.Freefall)
+		end)
+	end
+
+	return true
+end
+
 local function AlternarVuelo()
 	if isSlamming or not (rootPart and humanoid) or humanoid.Health <= 0 then return end
 
@@ -5612,8 +5828,10 @@ local function AlternarVuelo()
 				DesactivarVuelo(true)
 			end
 		else
-			-- v10: apagar directo, como Fly
-			DesactivarVuelo(true)
+			-- v12: desde 45 studs o mas -> caida epica; si no, apagar directo (v10, como Fly)
+			if not GH.CaidaEpicaAlApagar() then
+				DesactivarVuelo(true)
+			end
 		end
 	else
 		if EstaSuspendido() then
