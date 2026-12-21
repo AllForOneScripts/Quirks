@@ -1,3 +1,4 @@
+-- Gravity Paradox v24 (sobre v23: modo caza sin teclas = sin movimiento, sin llama, mucha mas agilidad, postcombustion con doble toque en W)
 -- Gravity Paradox v23 (sobre v22: MODO CAZA: vuelo estilo caza con alabeo 3D, postcombustion, toneles, loops, Immelmann y Split-S; V alterna con el vuelo clasico)
 -- Gravity Paradox v21 (sobre v20: dash adelante/atras/laterales con +25% de potencia, ajustable con GH.POTENCIA_DASH)
 -- Gravity Paradox v20 (sobre v19: bloqueo con F portado de Fly: misma animacion y mismo comportamiento de respiracion)
@@ -1232,12 +1233,13 @@ local function MasaEnsamble()
 end
 
 -- =====================================================================
--- v23: MODO CAZA. Vuelo de alta velocidad estilo caza: la velocidad sigue a la NARIZ, el cuerpo tiene orientacion 3D
+-- v24: MODO CAZA. Vuelo de alta velocidad estilo caza: la velocidad sigue a la NARIZ, el cuerpo tiene orientacion 3D
 -- completa (con alabeo) y se puede hacer toneles, loops, Immelmann y Split-S.
---   Mouse / camara : la nariz persigue la mira con limite de giro que depende de la velocidad (como un caza, a mucha
---                    velocidad los giros se abren) y el cuerpo se ladea solo al girar.
---   W / S          : postcombustion / aerofreno (sin tocar = crucero). Nunca te quedas parado.
---   A / D          : alabeo manual (mantener). Doble toque = TONEL (barrel roll helicoidal).
+--   SIN TECLAS = NO TE MUEVES: sueltas todo y frenas en seco (la nariz sigue la mira, giras en el sitio).
+--   Mouse / camara : la nariz persigue la mira (muy agil) y el cuerpo se ladea solo al girar.
+--   W              : avanzar a crucero por la nariz. DOBLE TOQUE en W (mantener el 2o) = postcombustion.
+--   S              : aerofreno (solo = frena; con W = avance lento).
+--   A / D          : alabeo manual (mantener, tambien avanza). Doble toque = TONEL (barrel roll helicoidal).
 --   Space / Ctrl   : tirar / empujar la palanca (cabeceo). Mantener Space = loop.
 --   E / R / X      : looping / Immelmann (media vuelta arriba) / Split-S (media vuelta abajo) automaticos.
 --   Q              : dash (adelante = a lo largo de la nariz; A/D = salto lateral por el ala).
@@ -1252,60 +1254,65 @@ GH.CAZA = {
 	TECLA_SPLITS = Enum.KeyCode.X,
 
 	-- velocidades (studs/s)
-	VEL_MIN = 40,
+	VEL_MIN = 35,                -- minimo mientras mantienes alguna tecla de vuelo
+	VEL_LENTO = 45,              -- W + S
 	VEL_CRUCERO = 125,
 	VEL_POSTCOMB = 260,
 	VEL_MAX = 320,               -- tope en picada (el exceso de un dash decae solo)
-	ACEL_POSTCOMB = 120,
-	ACEL_RECUPERAR = 50,         -- empuje para volver al crucero cuando vas lento
-	ACEL_FRENO = 170,            -- aerofreno (S)
+	ACEL_ARRANQUE = 600,         -- empuje extra al arrancar desde parado (se reduce al acercarte al crucero)
+	ACEL_RECUPERAR = 70,         -- empuje base para volver al crucero
+	ACEL_POSTCOMB = 160,
+	ACEL_FRENO = 260,            -- aerofreno (S)
+	ACEL_PARAR = 300,            -- sin teclas: frenada en seco (+ ARRASTRE_PARAR * velocidad)
+	ARRASTRE_PARAR = 2.0,
 	ACEL_SOLTAR = 15,            -- resistencia base al ir por encima del objetivo
 	ARRASTRE = 0.35,             -- resistencia extra proporcional al exceso de velocidad
 	GRAVEDAD_ENERGIA = 80,       -- picar gana / trepar pierde (studs/s^2 por unidad de pendiente)
-	SANGRADO_GIRO = 0.05,        -- energia perdida al girar cerrado
-	SEGUIR_VEL = 14,             -- cuanto tarda la velocidad real en alinearse con la nariz (deslizamiento lateral)
-	ACEL_FUERZA_MIN = 1500,
+	SANGRADO_GIRO = 0.04,        -- energia perdida al girar cerrado
+	SEGUIR_VEL = 30,             -- cuanto tarda la velocidad real en alinearse con la nariz (mas alto = mas directo)
+	ACEL_FUERZA_MIN = 2500,
+	POSTCOMB_DOBLE_TOQUE = 0.3,
 
 	-- agilidad (grados/s)
-	CABECEO_MAX = 150,
-	GUINADA_MAX = 95,
-	ALABEO_MAX = 260,
-	PALANCA_TIRAR = 1.3,
-	PALANCA_EMPUJAR = 0.6,
-	GANANCIA_PUNTERIA = 6,
-	RESP_ANGULAR = 11,
-	RESP_ALABEO = 12,
-	VEL_ESQUINA = 150,           -- velocidad a la que el caza gira mejor
-	PERDIDA_ESQUINA = 0.45,      -- cuanto se pierde de agilidad en los extremos (muy lento / muy rapido)
+	CABECEO_MAX = 270,
+	GUINADA_MAX = 220,
+	ALABEO_MAX = 430,
+	PALANCA_TIRAR = 1.5,
+	PALANCA_EMPUJAR = 0.8,
+	GANANCIA_PUNTERIA = 12,
+	RESP_ANGULAR = 26,
+	RESP_ALABEO = 22,
+	VEL_ESQUINA = 140,           -- velocidad a la que el caza gira mejor
+	PERDIDA_ESQUINA = 0.2,       -- cuanto se pierde de agilidad en los extremos (muy lento / muy rapido)
 
 	-- alabeo automatico (ladearse al girar y enderezarse)
-	ALABEO_AUTO_MAX = 65,
-	ALABEO_GANANCIA = 4,
-	ALABEO_AUTO_RATE = 240,
+	ALABEO_AUTO_MAX = 70,
+	ALABEO_GANANCIA = 8,
+	ALABEO_AUTO_RATE = 450,
 
 	-- maniobras
 	BARRIL_DOBLE_TOQUE = 0.28,
-	BARRIL_DURACION = 0.6,
-	BARRIL_RADIO = 6.5,
-	BARRIL_ENFRIAR = 0.15,
-	LOOP_RADIO = 38,
-	LOOP_W_MIN = 2.2,
-	LOOP_W_MAX = 5.2,
-	MANIOBRA_ALABEO = 5.0,       -- rad/s al hacer el medio tonel de Immelmann / Split-S
+	BARRIL_DURACION = 0.45,
+	BARRIL_RADIO = 5.5,
+	BARRIL_ENFRIAR = 0.1,
+	LOOP_RADIO = 28,
+	LOOP_W_MIN = 3.0,
+	LOOP_W_MAX = 7.5,
+	MANIOBRA_ALABEO = 8.5,       -- rad/s al hacer el medio tonel de Immelmann / Split-S
 
-	GYRO_RESPUESTA = 100,
+	GYRO_RESPUESTA = 160,
 
 	-- efectos
 	FOV_EXTRA = 28,
 	FOV_RATE = 6,
-	VAPOR_GIRO = 1.7,            -- rad/s de giro a partir del cual salen estelas de condensacion
+	VAPOR_GIRO = 2.2,            -- rad/s de giro a partir del cual salen estelas de condensacion
 	AVISO = true,                -- notificacion al alternar el modo
 }
 
 GH.cz = {
 	sync = false, ori = CFrame.identity, vel = Vector3.zero, speed = 0,
 	wX = 0, wY = 0, wZ = 0, giro = 0, vt = Vector3.zero,
-	man = nil, barril = nil, listoBarril = 0, tapA = 0, tapD = 0,
+	man = nil, barril = nil, listoBarril = 0, tapA = 0, tapD = 0, tapW = 0, postcomb = false, thr = 0,
 	gracia = 0, cfEsc = nil, fovBase = nil, fx = nil,
 }
 
@@ -1324,7 +1331,7 @@ function GH.CazaSync()
 	local rap = EsFinito(vel) and vel.Magnitude or 0
 
 	if rap < 25 then
-		-- parado (activacion en el suelo / hover): sale disparado hacia donde apuntas, como un despegue de caza
+		-- parado: el cuerpo se orienta hacia la mira (sin lanzarte hacia delante: sin teclas no te mueves)
 		local aim = GH.DireccionMira() or rootPart.CFrame.LookVector
 
 		if not EsFinito(aim) or aim.Magnitude < 0.01 then aim = rootPart.CFrame.LookVector end
@@ -1334,13 +1341,12 @@ function GH.CazaSync()
 		local up = math.abs(aim.Y) > 0.98 and Vector3.xAxis or Vector3.yAxis
 
 		z.ori = CFrame.lookAt(Vector3.zero, aim, up)
-		z.speed = C.VEL_CRUCERO * 0.6
-		z.vel = aim * z.speed
 	else
 		z.ori = rootPart.CFrame.Rotation
-		z.speed = rap
-		z.vel = vel
 	end
+
+	z.speed = rap
+	z.vel = vel
 
 	z.wX, z.wY, z.wZ, z.giro = 0, 0, 0, 0
 	z.vt = Vector3.zero
@@ -1361,6 +1367,20 @@ function GH.CazaBarril(lado)
 		r0 = z.ori.RightVector, u0 = z.ori.UpVector,
 	}
 	z.listoBarril = ahora + C.BARRIL_DURACION + C.BARRIL_ENFRIAR
+end
+
+function GH.CazaToqueW()
+	local C, z = GH.CAZA, GH.cz
+	local ahora = tick()
+
+	if not GH.CazaControl() then return end
+
+	if ahora - z.tapW < C.POSTCOMB_DOBLE_TOQUE then
+		z.tapW = 0
+		z.postcomb = true
+	else
+		z.tapW = ahora
+	end
 end
 
 function GH.CazaToque(kc)
@@ -1628,7 +1648,8 @@ function GH.CazaOrientar(dt)
 	end
 end
 
--- velocidad: empuje + energia (picar gana, trepar y girar pierden) y direccion = nariz (+ hélice del tonel)
+-- velocidad: empuje + energia (picar gana, trepar y girar pierden) y direccion = nariz (+ helice del tonel).
+-- SIN TECLAS el objetivo es 0: frenada en seco y sin deriva (la energia solo cuenta mientras vuelas).
 function GH.CazaVelocidad(masa)
 	local C, z = GH.CAZA, GH.cz
 
@@ -1643,42 +1664,70 @@ function GH.CazaVelocidad(masa)
 	vuelo.ult = ahora
 
 	local escribiendo = UserInputService:GetFocusedTextBox() ~= nil
-	local thr = 0
+	local w, s, mov = false, false, false
 
 	if not escribiendo then
-		if UserInputService:IsKeyDown(Enum.KeyCode.W) then thr += 1 end
-		if UserInputService:IsKeyDown(Enum.KeyCode.S) then thr -= 1 end
+		w = UserInputService:IsKeyDown(Enum.KeyCode.W)
+		s = UserInputService:IsKeyDown(Enum.KeyCode.S)
+		mov = w
+			or UserInputService:IsKeyDown(Enum.KeyCode.A) or UserInputService:IsKeyDown(Enum.KeyCode.D)
+			or UserInputService:IsKeyDown(Enum.KeyCode.Space)
+			or UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) or UserInputService:IsKeyDown(Enum.KeyCode.RightControl)
 	end
 
-	z.thr = thr
+	if not w then z.postcomb = false end
+
+	-- maniobras automaticas siempre llevan empuje
+	if z.man or z.barril then mov = true end
+
+	local hayEntrada = mov or s
+	local pc = z.postcomb and w
+
+	z.thr = pc and 2 or (mov and 1 or 0)
 
 	local sp = z.speed
 	local fwd = z.ori.LookVector
-	local objetivo = thr > 0 and C.VEL_POSTCOMB or (thr < 0 and C.VEL_MIN or C.VEL_CRUCERO)
-	local a
+	local objetivo, a
 
-	if sp < objetivo then
-		a = thr > 0 and C.ACEL_POSTCOMB or C.ACEL_RECUPERAR
+	if not hayEntrada then
+		objetivo = 0
+		a = -(C.ACEL_PARAR + C.ARRASTRE_PARAR * sp)
+	elseif s then
+		objetivo = mov and C.VEL_LENTO or 0
+		a = sp > objetivo and -C.ACEL_FRENO or C.ACEL_RECUPERAR
 	else
-		a = -((thr < 0 and C.ACEL_FRENO or C.ACEL_SOLTAR) + C.ARRASTRE * (sp - objetivo))
+		objetivo = pc and C.VEL_POSTCOMB or C.VEL_CRUCERO
+
+		if sp < objetivo then
+			if pc then
+				a = C.ACEL_POSTCOMB
+			else
+				a = C.ACEL_RECUPERAR + C.ACEL_ARRANQUE * math.clamp(1 - sp / (objetivo * 0.85), 0, 1)
+			end
+		else
+			a = -(C.ACEL_SOLTAR + C.ARRASTRE * (sp - objetivo))
+		end
 	end
 
 	local nuevo = sp + a * dt
 
 	if (a > 0 and nuevo > objetivo) or (a < 0 and nuevo < objetivo) then nuevo = objetivo end
 
-	nuevo = nuevo - C.GRAVEDAD_ENERGIA * fwd.Y * dt - C.SANGRADO_GIRO * z.giro * sp * dt
-	nuevo = math.min(nuevo, math.max(C.VEL_MAX, sp))
-	nuevo = math.max(nuevo, C.VEL_MIN)
+	if hayEntrada then
+		nuevo = nuevo - C.GRAVEDAD_ENERGIA * fwd.Y * dt - C.SANGRADO_GIRO * z.giro * sp * dt
+		nuevo = math.max(nuevo, s and not mov and 0 or C.VEL_MIN)
+	end
+
+	nuevo = math.max(math.min(nuevo, math.max(C.VEL_MAX, sp)), 0)
 
 	local velActual = rootPart.AssemblyLinearVelocity
 
 	-- choque: si el mundo te frena, pierdes velocidad
-	if ahora > z.gracia and EsFinito(velActual) then
+	if ahora > z.gracia and nuevo > 1 and EsFinito(velActual) then
 		local real = velActual:Dot(fwd)
 
 		if real < nuevo * 0.55 then
-			nuevo = nuevo + (math.max(real, C.VEL_MIN) - nuevo) * (1 - math.exp(-5 * dt))
+			nuevo = nuevo + (math.max(real, 0) - nuevo) * (1 - math.exp(-5 * dt))
 		end
 	end
 
@@ -1709,13 +1758,13 @@ function GH.CazaFxCrear()
 	local z = GH.cz
 	local f = z.fx
 
-	if f and f.raiz == rootPart and f.raiz.Parent and f.llama.Parent then return f end
+	if f and f.raiz == rootPart and f.raiz.Parent and f.v1.Parent then return f end
 
 	GH.CazaFxDestruir()
 
 	if not rootPart then return nil end
 
-	f = { raiz = rootPart, lista = {}, vapor = false, llamaOn = false }
+	f = { raiz = rootPart, lista = {}, vapor = false }
 
 	local function punta(x)
 		local a0 = Instance.new("Attachment")
@@ -1749,31 +1798,6 @@ function GH.CazaFxCrear()
 
 	f.v1 = punta(-2.4)
 	f.v2 = punta(2.4)
-
-	local at = Instance.new("Attachment")
-
-	at.Name = "AFO_CazaLlamaAtt"
-	at.Position = Vector3.new(0, -0.3, 1.6)
-	at.Parent = rootPart
-
-	local pe = Instance.new("ParticleEmitter")
-
-	pe.Name = "AFO_CazaPostcombustion"
-	pe.Rate = 120
-	pe.Lifetime = NumberRange.new(0.2, 0.35)
-	pe.Speed = NumberRange.new(10, 18)
-	pe.SpreadAngle = Vector2.new(6, 6)
-	pe.EmissionDirection = Enum.NormalId.Back
-	pe.LightEmission = 1
-	pe.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1.8), NumberSequenceKeypoint.new(1, 0) })
-	pe.Color = ColorSequence.new(Color3.fromRGB(255, 170, 60), Color3.fromRGB(110, 170, 255))
-	pe.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.1), NumberSequenceKeypoint.new(1, 1) })
-	pe.Enabled = false
-	pe.Parent = at
-
-	f.llama = pe
-	f.lista[#f.lista + 1] = at
-	f.lista[#f.lista + 1] = pe
 	z.fx = f
 
 	return f
@@ -1802,13 +1826,6 @@ function GH.CazaVisual(dt)
 		f.vapor = vapor
 		f.v1.Enabled, f.v2.Enabled = vapor, vapor
 	end
-
-	local llama = (z.thr or 0) > 0 and z.speed > C.VEL_CRUCERO + 15
-
-	if llama ~= f.llamaOn then
-		f.llamaOn = llama
-		f.llama.Enabled = llama
-	end
 end
 
 -- sale del control de caza (agarre, despegue clasico, modo clasico): el vuelo clasico retoma desde la orientacion real
@@ -1836,10 +1853,10 @@ function GH.CazaApagar()
 
 	if f and f.v1 then
 		pcall(function()
-			f.v1.Enabled, f.v2.Enabled, f.llama.Enabled = false, false, false
+			f.v1.Enabled, f.v2.Enabled = false, false
 		end)
 
-		f.vapor, f.llamaOn = false, false
+		f.vapor = false
 	end
 
 	if z.fovBase then
@@ -4841,8 +4858,8 @@ function Pose.Actualizar(dt)
 		and (UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) or UserInputService:IsKeyDown(Enum.KeyCode.RightControl))
 	local mueve = conInput or subiendo or bajando
 
-	-- v23: modo caza: WASD / Space / Ctrl son mando de vuelo, no movimiento: pose de vuelo hacia adelante permanente
-	if GH.CazaModo() then
+	-- v23: modo caza: WASD / Space / Ctrl son mando de vuelo: pose de vuelo hacia adelante mientras avanzas (parado = pose normal)
+	if GH.CazaModo() and GH.cz.sync and GH.cz.speed > 12 then
 		kw, ks, ka, kd = true, false, false, false
 		subiendo, bajando, mueve = false, false, true
 	end
@@ -7303,6 +7320,8 @@ function M.Start(Keys)
 			GH.CazaAlternar()
 		elseif kc == Enum.KeyCode.A or kc == Enum.KeyCode.D then
 			GH.CazaToque(kc)
+		elseif kc == Enum.KeyCode.W then
+			GH.CazaToqueW()
 		elseif kc == GH.CAZA.TECLA_LOOP then
 			GH.CazaManiobra("loop")
 		elseif kc == GH.CAZA.TECLA_IMMELMANN then
@@ -7317,6 +7336,10 @@ function M.Start(Keys)
 	local inputEndedConn = UserInputService.InputEnded:Connect(function(input)
 		if input.KeyCode == GH.TECLA_BLOQUEO then
 			Pose.DetenerBloqueo(0)
+		end
+
+		if input.KeyCode == Enum.KeyCode.W then
+			GH.cz.postcomb = false
 		end
 
 		if input.KeyCode == Enum.KeyCode.Space then
