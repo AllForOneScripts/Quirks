@@ -3709,7 +3709,17 @@ function Pose.BuscarJoint()
 
 	if rj and rj:IsA("Motor6D") then
 		P.joint = rj
-		P.c0Orig = rj.C0
+
+		-- El C0 original se guarda FUERA de esta instancia: si el script se recarga con la pose de vuelo puesta,
+		-- leer rj.C0 daria el valor ya elevado y el personaje quedaria flotando para siempre
+		local guardado = ENV.AFO_GP_C0_ORIGINAL
+
+		if not guardado or guardado.joint ~= rj then
+			guardado = { joint = rj, c0 = rj.C0 }
+			ENV.AFO_GP_C0_ORIGINAL = guardado
+		end
+
+		P.c0Orig = guardado.c0
 		P.signo = signo
 	end
 end
@@ -6520,6 +6530,15 @@ function M.Start(Keys)
 	end
 
 	if _isActive then return end
+	-- Solo una instancia a la vez: la anterior se detiene (restaura el joint y sus conexiones)
+	local anterior = ENV.AFO_GP_INSTANCIA
+
+	if anterior and anterior ~= M then
+		pcall(anterior.Stop)
+	end
+
+	ENV.AFO_GP_INSTANCIA = M
+
 	_isActive = true
 
 	table.clear(_conns)
