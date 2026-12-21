@@ -1,3 +1,4 @@
+-- Gravity Paradox v28 (dash dirigibles, laterales de 100 studs, AA / DD sin trayectoria fija)
 -- Gravity Paradox v27 (camara con giro vertical de 360 grados en vuelo)
 -- Gravity Paradox v26 (combate aereo: piedra, maniobras de pelea con lock, mega turbo restaurado)
 -- Gravity Paradox v24 (sobre v23: modo caza sin teclas = sin movimiento, sin llama, mucha mas agilidad, postcombustion con doble toque en W)
@@ -127,8 +128,8 @@ local ESCALA_ONDA_MEGA = 0.55
 local ENFRIAMIENTO_DASH = 0.2
 local DISTANCIA_DASH_ATRAS = 90
 local DURACION_DASH_ATRAS = 0.3
-local DISTANCIA_DASH_LATERAL = 60
-local DURACION_DASH_LATERAL = 0.25
+local DISTANCIA_DASH_LATERAL = 80
+local DURACION_DASH_LATERAL = 0.3
 local BUFFER_DASH = 0.18
 local ACEL_DASH = 100000
 
@@ -1923,7 +1924,12 @@ local function ActualizarFuerzas()
 
 		local deseada = cam and DireccionDash(dash.tipo, cam)
 
-		if deseada and not GH.CazaControl() then
+		if GH.CazaControl() then
+			local quiere = GH.DashGuiado(dash.tipo)
+			local mezcla = dash.dir:Lerp(quiere, 1 - math.exp(-18 * dtImp))
+
+			dash.dir = mezcla.Magnitude > 0.05 and mezcla.Unit or quiere
+		elseif deseada then
 			local nueva = GirarHacia(dash.dir, deseada, GIRO_DASH * dtImp)
 
 			if EsFinito(nueva) and nueva.Magnitude > 0.5 then
@@ -7535,7 +7541,7 @@ end
 --   Sin teclas       : clavado en el aire como una piedra
 --   W / S / A / D    : moverte. Con lock, W va directo al objetivo y se detiene a distancia de golpe
 --   Space / Ctrl     : subir / bajar.  Mantener Space = mega turbo hacia arriba
---   Doble A / D      : FLANQUEO (con lock: rodeas 90 grados al rival sin dejar de mirarlo)
+--   Doble A / D      : dash lateral dirigible (con lock: rodea al rival)
 --   Doble S          : POR LA ESPALDA (con lock: saltas sobre el rival y caes detras)
 --   Doble Space      : DESDE ARRIBA (con lock: apareces encima de su cabeza)
 --   Doble Ctrl       : EMBESTIDA (con lock: te lanzas directo hasta el)
@@ -7642,6 +7648,19 @@ end
 		return tipo == "izq" and -derecha or derecha -- laterales siempre 100 % horizontales
 	end
 
+	local function teclasDir()
+		local fwd, derecha = ejes()
+
+		return fwd * eje("W", "S") + derecha * eje("D", "A") + Y * eje("Space", "LeftControl")
+	end
+
+	GH.DashGuiado = function(tipo)
+		local base = GH.DirDash(tipo) -- sigue la camara (o al rival con lock) en cada frame
+		local d = base * 0.6 + teclasDir() -- tus teclas mandan: curvar, subir, bajar o invertir
+
+		return d.Magnitude > 0.05 and d.Unit or base
+	end
+
 	local function suave(s)
 		return 1 - (1 - s) ^ 3
 	end
@@ -7664,25 +7683,7 @@ end
 			return ultimaT
 		end
 
-		if clave == "A" or clave == "D" then
-			local lado = clave == "D" and 1 or -1
-
-			if not t then
-				return function(s) return p0 + derecha * (lado * 30 * suave(s)) end
-			end
-
-			local off = p0 - t.Position
-			local radio = Vector3.new(off.X, 0, off.Z).Magnitude
-			local dir = horizontal(off, -plano)
-
-			return function(s)
-				local k = suave(s)
-				local r = radio + (math.clamp(radio, 6, 16) - radio) * k
-				local d = CFrame.Angles(0, lado * math.pi / 2 * k, 0):VectorToWorldSpace(dir)
-
-				return rival() + d * r + Y * (off.Y * (1 - k))
-			end
-		elseif clave == "S" then
+		if clave == "S" then
 			if not t then
 				return function(s) return p0 + (-plano * 35 + Y * 12) * suave(s) end
 			end
@@ -7723,7 +7724,11 @@ end
 		local clave = kc == Enum.KeyCode.LeftControl and "Ctrl" or kc.Name
 		local ahora = tick()
 
-		if ahora - (toques[clave] or 0) < S.DOBLE_TOQUE and ahora >= listo then
+		if (clave == "A" or clave == "D") and ahora - (toques[clave] or 0) < S.DOBLE_TOQUE then
+			toques[clave] = 0
+			maniobra = nil
+			IniciarDash(clave == "A" and "izq" or "der")
+		elseif ahora - (toques[clave] or 0) < S.DOBLE_TOQUE and ahora >= listo then
 			toques[clave] = 0
 			listo = ahora + S.MANIOBRA_DUR + S.MANIOBRA_ENFRIAR
 			maniobra = { t0 = ahora, ruta = crearManiobra(clave) }
@@ -7754,7 +7759,8 @@ end
 			local s = math.clamp((ahora - maniobra.t0) / S.MANIOBRA_DUR, 0, 1)
 
 			ancla, tEntrada = nil, nil
-			v = (maniobra.ruta(s) - rootPart.Position) / dt
+			maniobra.extra = (maniobra.extra or Vector3.zero) + teclasDir() * (S.VEL_COMBATE * 0.6 * dt)
+			v = (maniobra.ruta(s) + maniobra.extra - rootPart.Position) / dt
 			if v.Magnitude > 1200 then v = v.Unit * 1200 end
 
 			if s >= 1 then
@@ -7944,6 +7950,8 @@ end)()
 		if choque and choque.Instance.Transparency < 0.5 then
 			atras = atras.Unit * math.max((choque.Position - foco).Magnitude - 0.5, 0.5)
 		end
+
+		if not (EsFinito(foco) and EsFinito(atras)) then return end
 
 		cam.CFrame = rot + (foco + atras)
 		cam.Focus = CFrame.new(foco)
