@@ -1,5 +1,4 @@
--- Gravity Paradox v31 (vuelven los giros de 360, fluidos y con la camara nivelada)
--- Gravity Paradox v30 (maniobras mas legibles: sin pasar por encima, mas pausadas y con el cuerpo derecho)
+-- Gravity Paradox v31 (mirada vertical 360 con los controles de Roblox; sin maniobras acrobaticas)
 -- Gravity Paradox v29 (se quita la camara 360: vuelve la camara normal de Roblox)
 -- Gravity Paradox v28 (dash dirigibles, laterales de 100 studs, AA / DD sin trayectoria fija)
 -- Gravity Paradox v27 (camara con giro vertical de 360 grados en vuelo)
@@ -1236,16 +1235,8 @@ end
 -- =====================================================================
 -- v24: MODO CAZA. Vuelo de alta velocidad estilo caza: la velocidad sigue a la NARIZ, el cuerpo tiene orientacion 3D
 -- completa (con alabeo) y se puede hacer toneles, loops, Immelmann y Split-S.
---   SIN TECLAS = NO TE MUEVES: sueltas todo y frenas en seco (la nariz sigue la mira, giras en el sitio).
---   Mouse / camara : la nariz persigue la mira (muy agil) y el cuerpo se ladea solo al girar.
---   W              : avanzar a crucero por la nariz. DOBLE TOQUE en W (mantener el 2o) = postcombustion.
---   S              : aerofreno (solo = frena; con W = avance lento).
---   A / D          : alabeo manual (mantener, tambien avanza). Doble toque = TONEL (barrel roll helicoidal).
---   Space / Ctrl   : tirar / empujar la palanca (cabeceo). Mantener Space = loop.
---   E / R / X      : looping / Immelmann (media vuelta arriba) / Split-S (media vuelta abajo) automaticos.
---   Q              : dash (adelante = a lo largo de la nariz; A/D = salto lateral por el ala).
---   V              : alternar modo caza <-> vuelo clasico.
--- Energia: picar gana velocidad, trepar y girar cerrado la gastan.
+-- Ajustes base del modo de combate. Los controles estan descritos en el bloque "COMBATE AEREO" del final.
+-- V = alternar combate <-> vuelo clasico.
 -- =====================================================================
 GH.CAZA = {
 	ACTIVO = true,
@@ -7545,9 +7536,6 @@ end
 --   W / S / A / D    : moverte. Con lock, W va directo al objetivo y se detiene a distancia de golpe
 --   Space / Ctrl     : subir / bajar.  Mantener Space = mega turbo hacia arriba
 --   Doble A / D      : dash lateral dirigible (con lock: rodea al rival)
---   Doble S          : POR LA ESPALDA (con lock: saltas sobre el rival y caes detras)
---   Doble Space      : DESDE ARRIBA (con lock: apareces encima de su cabeza)
---   Doble Ctrl       : EMBESTIDA (con lock: te lanzas directo hasta el)
 --   Doble W          : postcombustion
 -- =====================================================================
 ;(function()
@@ -7582,8 +7570,7 @@ end
 		ANCLA_FUERZA = 25,
 		ANCLA_SOLTAR = 8,
 		GIRO = 45,
-		MANIOBRA_DUR = 0.42,
-		VUELTA_DUR = 0.45,        -- duracion de cada giro de 360
+		MANIOBRA_DUR = 0.18,
 		MANIOBRA_ENFRIAR = 0.35,
 		DOBLE_TOQUE = 0.25,
 	}
@@ -7666,100 +7653,19 @@ end
 	end
 
 	local function suave(s)
-		return s * s * (3 - 2 * s)
-	end
-
-	-- cada maniobra devuelve una funcion: avance (0..1) -> posicion
-	local function crearManiobra(clave)
-		local fwd, derecha, t = ejes()
-		local p0 = rootPart.Position
-		local plano = horizontal(fwd, rootPart.CFrame.LookVector)
-
-		local function vivo()
-			return t and t.Parent
-		end
-
-		local ultimaT = t and t.Position
-
-		local function rival()
-			if vivo() then ultimaT = t.Position end
-
-			return ultimaT
-		end
-
-		if clave == "S" then
-			if not t then
-				return function(s) return p0 + (-plano * 35 + Y * 12) * suave(s) end
-			end
-
-			return function(s)
-				local k = suave(s)
-				local pos = rival()
-				local espalda = horizontal(t.CFrame.LookVector, plano)
-				local fin = pos - espalda * 5
-				local alto = pos + Y * 18
-
-				return p0:Lerp(alto, k):Lerp(alto:Lerp(fin, k), k)
-			end
-		elseif clave == "Space" then
-			if not t then
-				return function(s) return p0 + Y * (35 * suave(s)) end
-			end
-
-			return function(s) return p0:Lerp(rival() + Y * 11 - plano * 2, suave(s)) end
-		else
-			if not t then
-				local hit = workspace:Raycast(p0, -Y * 44, ParamsPersonaje())
-				local baja = hit and math.max((p0 - hit.Position).Magnitude - 4, 0) or 40
-
-				return function(s) return p0 - Y * (baja * suave(s)) end
-			end
-
-			local desde = (p0 - t.Position)
-			desde = desde.Magnitude > 0.1 and desde.Unit or -plano
-
-			return function(s) return p0:Lerp(rival() + desde * S.DIST_GOLPE, suave(s)) end
-		end
-	end
-
-	local vuelta, camBase = nil, nil
-
-	local function girar(ejeGiro, sentido)
-		vuelta = { t0 = tick(), eje = ejeGiro, sentido = sentido }
-	end
-
-	local function finVuelta()
-		vuelta = nil
-
-		if GH.gyro then GH.gyro.RigidityEnabled = false end
-
-		if camBase then
-			if humanoid and humanoid.Parent then humanoid.CameraOffset = camBase end
-			camBase = nil
-		end
+		return 1 - (1 - s) ^ 3
 	end
 
 	GH.CazaToque = function(kc)
 		if not GH.CazaControl() or UserInputService:GetFocusedTextBox() then return end
+		if kc ~= Enum.KeyCode.A and kc ~= Enum.KeyCode.D then return end
 
-		local clave = kc == Enum.KeyCode.LeftControl and "Ctrl" or kc.Name
+		local clave = kc.Name
 		local ahora = tick()
 
-		if (clave == "A" or clave == "D") and ahora - (toques[clave] or 0) < S.DOBLE_TOQUE then
+		if ahora - (toques[clave] or 0) < S.DOBLE_TOQUE then
 			toques[clave] = 0
-			maniobra = nil
 			IniciarDash(clave == "A" and "izq" or "der")
-			girar("Z", clave == "D" and -1 or 1) -- tonel
-		elseif ahora - (toques[clave] or 0) < S.DOBLE_TOQUE and ahora >= listo then
-			toques[clave] = 0
-			listo = ahora + S.MANIOBRA_DUR + S.MANIOBRA_ENFRIAR
-			maniobra = { t0 = ahora, ruta = crearManiobra(clave) }
-
-			if clave == "Space" then
-				girar("Y", 1) -- tirabuzon subiendo
-			else
-				girar("X", -1) -- voltereta (por la espalda / embestida)
-			end
 		else
 			toques[clave] = ahora
 		end
@@ -7841,6 +7747,10 @@ end
 	end
 
 	-- orientacion por yaw y pitch separados: el cuerpo nunca puede voltearse ni hacer piruetas
+	local function envolverRoll(actual, meta, dt)
+		return actual + ((meta - actual + math.pi) % (2 * math.pi) - math.pi) * (1 - math.exp(-20 * dt))
+	end
+
 	GH.CazaOrientar = function(dt)
 		local z = GH.cz
 
@@ -7878,50 +7788,23 @@ end
 		local k = 1 - math.exp(-S.GIRO * dt)
 		local metaPitch = GH.megaUp.activo and 0 or math.clamp(math.asin(math.clamp(aim.Y, -1, 1)), -math.rad(70), math.rad(70))
 
-		local libre = GH.camLibre
-		if libre and not t and libre.pitch and math.abs(libre.pitch) > math.rad(70) and not GH.megaUp.activo then
-			meta, metaPitch = libre.yaw, libre.pitch
-		end
-
 		yaw = yaw + ((meta - yaw + math.pi) % (2 * math.pi) - math.pi) * k
 		pitch = pitch + ((metaPitch - pitch + math.pi) % (2 * math.pi) - math.pi) * k
-		roll = roll + (-eje("D", "A") * math.rad(20) - roll) * (1 - math.exp(-20 * dt))
+		roll = envolverRoll(roll, -eje("D", "A") * math.rad(20), dt)
+
+		local libre = GH.camLibre
+		if libre and not t and not GH.megaUp.activo and (math.abs(libre.pitch) > math.rad(70) or libre.roll ~= 0) then
+			yaw, pitch, roll = libre.yaw, libre.pitch, libre.roll
+		end
 
 		z.ori = CFrame.Angles(0, yaw, 0) * CFrame.Angles(pitch, 0, 0) * CFrame.Angles(0, 0, roll)
 		z.wX, z.wY, z.wZ, z.giro = 0, 0, 0, 0
-
-		local meta360 = z.ori
-
-		if vuelta then
-			local u = (tick() - vuelta.t0) / S.VUELTA_DUR
-
-			if u >= 1 then
-				finVuelta()
-			else
-				-- arranque y frenada suaves, una sola vuelta exacta
-				local a = vuelta.sentido * 2 * math.pi * u * u * u * (u * (u * 6 - 15) + 10)
-
-				meta360 = z.ori * CFrame.Angles(vuelta.eje == "X" and a or 0, vuelta.eje == "Y" and a or 0, vuelta.eje == "Z" and a or 0)
-				g.RigidityEnabled = true
-			end
-		end
-
-		g.CFrame = meta360
-
-		-- la camara de Roblox sigue el "arriba" del cuerpo: se compensa para que no cabecee mientras giras
-		if vuelta then
-			camBase = camBase or humanoid.CameraOffset
-
-			local altura = Vector3.new(0, 1.5, 0)
-
-			humanoid.CameraOffset = camBase + rootPart.CFrame:VectorToObjectSpace(altura) - altura
-		end
+		g.CFrame = z.ori
 	end
 
 	local apagarBase = GH.CazaApagar
 
 	GH.CazaApagar = function()
-		finVuelta()
 		maniobra, ancla, tEntrada, yaw = nil, nil, nil, nil
 		pitch, roll = 0, 0
 		apagarBase()
@@ -7930,5 +7813,156 @@ end)()
 
 -- v29: la camara es 100 % la de Roblox. Suelta la camara 360 si una version anterior la dejo enganchada
 pcall(function() RunService:UnbindFromRenderStep("AFO_Camara360") end)
+
+-- =====================================================================
+-- v31: MIRADA VERTICAL 360 en vuelo.
+-- El giro lo sigue leyendo ROBLOX (clic derecho, shift-lock, tactil, mando, tu sensibilidad). Cada frame se le
+-- entrega una camara nivelada, se mide cuanto la giro y ese giro se acumula sin limite vertical.
+-- Sin lock. Si quedas boca abajo y sueltas, el horizonte se endereza suave mirando al mismo sitio.
+-- B = activar / desactivar la camara 360.
+-- =====================================================================
+;(function()
+	local C = {
+		TECLA = Enum.KeyCode.B,
+		ENDEREZAR = true,     -- false = puedes quedarte boca abajo
+		ESPERA = 0.6,         -- segundos quieto antes de enderezar
+		SUAVE = 6,            -- rapidez del enderezado (menor = mas suave)
+	}
+
+	local activa = true
+	local yaw, pitch, roll, quieto = 0, 0, 0, 0
+	local base = nil -- yaw de la camara nivelada que se le entrego a Roblox este frame
+
+	local function envolver(a)
+		return (a + math.pi) % (2 * math.pi) - math.pi
+	end
+
+	local function permitida(cam)
+		return activa and cam and cam.CameraType == Enum.CameraType.Custom and rootPart and rootPart.Parent
+			and GH.CazaModo() and not V4D.Activo() and not ObtenerObjetivoLock()
+	end
+
+	local function soltar()
+		base = nil
+		if not GH.camLibre then return end
+
+		GH.camLibre = nil
+
+		local cam = workspace.CurrentCamera
+		if not cam then return end
+
+		local l = cam.CFrame.LookVector
+		local foco = cam.Focus.Position
+		local dist = (cam.CFrame.Position - foco).Magnitude
+		local p = math.clamp(math.asin(math.clamp(l.Y, -1, 1)), -math.rad(75), math.rad(75))
+		local y = math.abs(l.Y) < 0.99 and math.atan2(-l.X, -l.Z) or yaw
+		local rot = CFrame.Angles(0, y, 0) * CFrame.Angles(p, 0, 0)
+
+		cam.CFrame = rot + (foco - rot.LookVector * dist)
+	end
+
+	-- ANTES de la camara de Roblox: se le da una vista nivelada
+	local function antes()
+		local cam = workspace.CurrentCamera
+
+		if not permitida(cam) then
+			soltar()
+			return
+		end
+
+		if not GH.camLibre then
+			local l = cam.CFrame.LookVector
+			yaw, pitch, roll, quieto = math.atan2(-l.X, -l.Z), math.asin(math.clamp(l.Y, -1, 1)), 0, 0
+			GH.camLibre = { yaw = yaw, pitch = pitch, roll = roll }
+		end
+
+		local foco = cam.Focus.Position
+		local dist = (cam.CFrame.Position - foco).Magnitude
+		local rot = CFrame.Angles(0, yaw, 0)
+
+		base = yaw
+		cam.CFrame = rot + (foco - rot.LookVector * dist)
+	end
+
+	-- DESPUES: lo que Roblox haya girado es tu movimiento
+	local function despues(dt)
+		local cam = workspace.CurrentCamera
+		if not (base and permitida(cam)) then return end
+
+		local l = cam.CFrame.LookVector
+		local dy = envolver(math.atan2(-l.X, -l.Z) - base)
+		local dp = math.asin(math.clamp(l.Y, -1, 1))
+		base = nil
+
+		if math.abs(dp) < 1e-4 then dp = 0 end
+		if math.abs(dy) < 1e-4 then dy = 0 end
+
+		-- boca abajo, izquierda/derecha de la pantalla es el giro contrario
+		yaw = envolver(yaw + dy * (math.cos(pitch) < 0 and -1 or 1))
+		pitch = envolver(pitch + dp)
+
+		local moviendo = dy ~= 0 or dp ~= 0 or UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
+		quieto = moviendo and 0 or quieto + dt
+
+		if C.ENDEREZAR and quieto > C.ESPERA and math.cos(pitch) < -0.05 then
+			-- misma vista descrita "de pie" con giro de 180; despues ese giro vuelve a 0 suavemente
+			yaw, pitch, roll = envolver(yaw + math.pi), envolver(math.pi - pitch), envolver(roll + math.pi)
+		end
+
+		roll = roll * math.exp(-C.SUAVE * dt)
+		if math.abs(roll) < 0.005 then roll = 0 end
+
+		local foco = cam.Focus.Position
+		local dist = (cam.CFrame.Position - foco).Magnitude
+		local rot = CFrame.Angles(0, yaw, 0) * CFrame.Angles(pitch, 0, 0) * CFrame.Angles(0, 0, roll)
+
+		if not (EsFinito(foco) and EsFinito(rot.LookVector)) then return end
+
+		cam.CFrame = rot + (foco - rot.LookVector * dist)
+		GH.camLibre.yaw, GH.camLibre.pitch, GH.camLibre.roll = yaw, pitch, roll
+	end
+
+	local miraBase = GH.MiraCruda
+
+	GH.MiraCruda = function(cam)
+		cam = cam or workspace.CurrentCamera
+		if not (GH.camLibre and cam) then return miraBase(cam) end
+
+		local dir = cam.CFrame.LookVector
+
+		if GH.AIM_MOUSE and UserInputService.MouseEnabled
+			and UserInputService.MouseBehavior == Enum.MouseBehavior.Default then
+			local m = UserInputService:GetMouseLocation()
+			dir = cam:ViewportPointToRay(m.X, m.Y).Direction.Unit
+		end
+
+		local h = Vector3.new(dir.X, 0, dir.Z)
+		h = h.Magnitude > 0.01 and h.Unit or Vector3.new(-math.sin(yaw), 0, -math.cos(yaw))
+
+		return dir, h, math.asin(math.clamp(dir.Y, -1, 1))
+	end
+
+	local startBase, stopBase = M.Start, M.Stop
+
+	M.Start = function(Keys)
+		local yaEstaba = _isActive
+		startBase(Keys)
+		if yaEstaba then return end
+
+		table.insert(_conns, UserInputService.InputBegan:Connect(function(input, procesado)
+			if not procesado and input.KeyCode == C.TECLA then activa = not activa end
+		end))
+
+		RunService:BindToRenderStep("AFO_Mirada360Antes", Enum.RenderPriority.Camera.Value - 1, antes)
+		RunService:BindToRenderStep("AFO_Mirada360Despues", Enum.RenderPriority.Camera.Value + 1, despues)
+	end
+
+	M.Stop = function()
+		pcall(RunService.UnbindFromRenderStep, RunService, "AFO_Mirada360Antes")
+		pcall(RunService.UnbindFromRenderStep, RunService, "AFO_Mirada360Despues")
+		soltar()
+		stopBase()
+	end
+end)()
 
 return M
