@@ -1,10 +1,10 @@
--- Gravattack v21 (sobre v20: dash adelante/atras/laterales con +25% de potencia, ajustable con GH.POTENCIA_DASH)
--- Gravattack v20 (sobre v19: bloqueo con F portado de Fly: misma animacion y mismo comportamiento de respiracion)
--- Gravattack v19 (sobre v18: optimizacion de rendimiento: escrituras a constraints solo si cambian, viento y estelas
+-- Gravity Paradox v21 (sobre v20: dash adelante/atras/laterales con +25% de potencia, ajustable con GH.POTENCIA_DASH)
+-- Gravity Paradox v20 (sobre v19: bloqueo con F portado de Fly: misma animacion y mismo comportamiento de respiracion)
+-- Gravity Paradox v19 (sobre v18: optimizacion de rendimiento: escrituras a constraints solo si cambian, viento y estelas
 -- mas baratos, guardian mas liviano y perfilador eliminado)
--- Gravattack v16 (sobre v15: inclinacion del cuerpo con el cursor, direccion de vuelo mas pulida y dash lateral con la pose lateral sostenida)
--- Gravattack v12 (sobre v11: giro estable con AlignOrientation + anti-volteo, viento desde el cuerpo, dash sin frenazo final)
--- Gravattack v11: dash con control lateral, el vuelo solo se apaga con la tecla de vuelo,
+-- Gravity Paradox v16 (sobre v15: inclinacion del cuerpo con el cursor, direccion de vuelo mas pulida y dash lateral con la pose lateral sostenida)
+-- Gravity Paradox v12 (sobre v11: giro estable con AlignOrientation + anti-volteo, viento desde el cuerpo, dash sin frenazo final)
+-- Gravity Paradox v11: dash con control lateral, el vuelo solo se apaga con la tecla de vuelo,
 -- mega turbo hacia arriba estilo Fly (mantener Space) y anti-tambaleo.
 local M = {}
 
@@ -222,7 +222,7 @@ local GH = {
 	slamPrev = false,
 
 	-- v10: movimiento y activacion estilo Fly + suavidad entre animaciones
-	MOVIMIENTO_FLY = true,            -- true: arriba/abajo/WASD/frenado igual que Fly. false: movimiento anterior de Gravattack
+	MOVIMIENTO_FLY = true,            -- true: arriba/abajo/WASD/frenado igual que Fly. false: movimiento anterior de Gravity Paradox
 	FLY_ACEL = { normal = 90, turbo = 70, megaup = 70 },  -- suavizado exponencial de la velocidad (ACCEL_RATE de Fly)
 	PARADA_INSTANTANEA = true,        -- al soltar las teclas frena en seco (INSTANT_STOP de Fly)
 	DESACTIVAR_APLASTA = false,       -- false: la tecla de vuelo apaga el vuelo directo (como Fly). true: aplasta el suelo
@@ -1730,7 +1730,7 @@ do
 		if carpeta and carpeta.Parent then return true end
 
 		carpeta = Instance.new("Folder")
-		carpeta.Name = "AFO_GravattackFX"
+		carpeta.Name = "AFO_GravityParadoxFX"
 		carpeta.Parent = workspace
 
 		anillosCono, anillosCarga = {}, {}
@@ -2542,7 +2542,7 @@ do
 		end
 	end
 
-	-- v11: efectos del mega turbo hacia arriba, adaptados de MegaUpEffects de Fly a la paleta de Gravattack:
+	-- v11: efectos del mega turbo hacia arriba, adaptados de MegaUpEffects de Fly a la paleta de Gravity Paradox:
 	-- ondas sonicas apiladas que caen bajo el personaje, aura plana de aire, estelas verticales, destello y sonido.
 	E.subida = { activo = false, acc = 0 }
 
@@ -2974,7 +2974,7 @@ local function BuscarObjetivoDebajo()
 end
 
 -- =====================================================================
--- POSES DE VUELO  (sistema de animación de Fly.lua adaptado a Gravattack)
+-- POSES DE VUELO  (sistema de animación de Fly.lua adaptado a Gravity Paradox)
 --
 --  * La activación (animVuelo / animReSalto / animDespertar) NO cambia.
 --  * Cuando termina, se funde (crossfade) con las poses de Fly:
@@ -3119,7 +3119,7 @@ local function PTrack(id, prioridad, looped)
 	return t
 end
 
--- v7: pistas que NO son de Gravattack (animaciones del juego, emotes, combate...) se apagan mientras vuelas
+-- v7: pistas que NO son de Gravity Paradox (animaciones del juego, emotes, combate...) se apagan mientras vuelas
 local function PEsPropia(t)
 	if t == animVuelo or t == animReSalto or t == animImpacto or t == animDespertar then
 		return true
@@ -6089,7 +6089,7 @@ local function ActivarAntigravedad(estilo)
 	if estilo == "fly" then
 		-- v10: activacion igual que enableFlight de Fly: queda flotando donde esta, sin impulso de
 		-- despegue ni animacion de arranque (la pose de vuelo entra con fundido). Mantener Space
-		-- sigue usando el despegue de Gravattack (mas abajo).
+		-- sigue usando el despegue de Gravity Paradox (mas abajo).
 		GH.despegado = not GH.EstaEnElSuelo()
 		ascenso.dur = 0
 
@@ -6533,7 +6533,7 @@ function M.Start(Keys)
 
 	FX.Iniciar()
 
-	ENV.AFO_GRAVATTACK_API = {
+	ENV.AFO_GRAVITYPARADOX_API = {
 		IsActive = function()
 			return _isActive
 		end,
@@ -6765,7 +6765,7 @@ function M.Stop()
 	table.clear(_conns)
 	LimpiarConexionesPersonaje()
 
-	ENV.AFO_GRAVATTACK_API = nil
+	ENV.AFO_GRAVITYPARADOX_API = nil
 	GH.externo = false
 	mega.activo = false
 	mega.agarre = nil
