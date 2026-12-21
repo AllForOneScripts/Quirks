@@ -1,3 +1,5 @@
+-- Gravity Paradox v30 (maniobras mas legibles: sin pasar por encima, mas pausadas y con el cuerpo derecho)
+-- Gravity Paradox v29 (se quita la camara 360: vuelve la camara normal de Roblox)
 -- Gravity Paradox v28 (dash dirigibles, laterales de 100 studs, AA / DD sin trayectoria fija)
 -- Gravity Paradox v27 (camara con giro vertical de 360 grados en vuelo)
 -- Gravity Paradox v26 (combate aereo: piedra, maniobras de pelea con lock, mega turbo restaurado)
@@ -3687,7 +3689,7 @@ local POSE_SOLAPE = 0.3
 local POSE_TURBO_SOLO_MOVIENDO = true
 local POSE_TURBO_SALIDA = 0.15
 local POSE_UMBRAL_ENTRADA = 0.35
-local POSE_DASH_VEL = 3.0
+local POSE_DASH_VEL = 1.6
 
 local POSE_N = {
 	COMPENSACION_ALTURA = 1.5,
@@ -7579,7 +7581,7 @@ end
 		ANCLA_FUERZA = 25,
 		ANCLA_SOLTAR = 8,
 		GIRO = 45,
-		MANIOBRA_DUR = 0.18,
+		MANIOBRA_DUR = 0.32,
 		MANIOBRA_ENFRIAR = 0.35,
 		DOBLE_TOQUE = 0.25,
 	}
@@ -7662,7 +7664,7 @@ end
 	end
 
 	local function suave(s)
-		return 1 - (1 - s) ^ 3
+		return s * s * (3 - 2 * s)
 	end
 
 	-- cada maniobra devuelve una funcion: avance (0..1) -> posicion
@@ -7688,14 +7690,17 @@ end
 				return function(s) return p0 + (-plano * 35 + Y * 12) * suave(s) end
 			end
 
+			local off = p0 - t.Position
+			local radio = Vector3.new(off.X, 0, off.Z).Magnitude
+			local dir = horizontal(off, -plano)
+			local lado = eje("D", "A") < 0 and -1 or 1 -- A = rodear por la izquierda
+
 			return function(s)
 				local k = suave(s)
-				local pos = rival()
-				local espalda = horizontal(t.CFrame.LookVector, plano)
-				local fin = pos - espalda * 5
-				local alto = pos + Y * 22
+				local r = radio + (math.clamp(radio, 6, 14) - radio) * k
+				local d = CFrame.Angles(0, lado * math.pi * k, 0):VectorToWorldSpace(dir)
 
-				return p0:Lerp(alto, k):Lerp(alto:Lerp(fin, k), k)
+				return rival() + d * r + Y * (off.Y * (1 - k))
 			end
 		elseif clave == "Space" then
 			if not t then
@@ -7855,9 +7860,13 @@ end
 			meta, metaPitch = libre.yaw, libre.pitch
 		end
 
-		yaw = yaw + ((meta - yaw + math.pi) % (2 * math.pi) - math.pi) * k
+		local tope = (maniobra and 10 or 16) * dt -- rad/s maximos de giro del cuerpo
+
+		if maniobra then metaPitch = math.clamp(metaPitch, -math.rad(15), math.rad(15)) end
+
+		yaw = yaw + math.clamp(((meta - yaw + math.pi) % (2 * math.pi) - math.pi) * k, -tope, tope)
 		pitch = pitch + ((metaPitch - pitch + math.pi) % (2 * math.pi) - math.pi) * k
-		roll = roll + (-eje("D", "A") * math.rad(20) - roll) * (1 - math.exp(-20 * dt))
+		roll = roll + ((maniobra and 0 or -eje("D", "A") * math.rad(12)) - roll) * (1 - math.exp(-20 * dt))
 
 		z.ori = CFrame.Angles(0, yaw, 0) * CFrame.Angles(pitch, 0, 0) * CFrame.Angles(0, 0, roll)
 		z.wX, z.wY, z.wZ, z.giro = 0, 0, 0, 0
@@ -7873,136 +7882,7 @@ end
 	end
 end)()
 
--- =====================================================================
--- v27: CAMARA 360. Mientras vuelas puedes dar la vuelta completa en vertical (igual que en horizontal).
--- Se gira como siempre: clic derecho + arrastrar, shift-lock o primera persona (en movil, arrastrando).
--- Con lock activo la camara la sigue manejando tu sistema de lock.
--- =====================================================================
-;(function()
-	local NOMBRE = "AFO_Camara360"
-	local SENS = math.rad(0.5)
-	local yaw, pitch = 0, 0
-	local dx, dy = 0, 0
-
-	local function restaurar()
-		if not GH.camLibre then return end
-
-		GH.camLibre = nil
-
-		local cam = workspace.CurrentCamera
-		if not cam then return end
-
-		-- devolver la camara derecha a Roblox, mirando al mismo sitio
-		local l = cam.CFrame.LookVector
-		local h = Vector3.new(l.X, 0, l.Z)
-		h = h.Magnitude > 0.01 and h.Unit or Vector3.new(-math.sin(yaw), 0, -math.cos(yaw))
-
-		local p = math.clamp(math.asin(math.clamp(l.Y, -1, 1)), -math.rad(75), math.rad(75))
-		local dist = (cam.CFrame.Position - cam.Focus.Position).Magnitude
-		local dir = h * math.cos(p) + Vector3.new(0, math.sin(p), 0)
-
-		cam.CFrame = CFrame.lookAt(cam.Focus.Position - dir * dist, cam.Focus.Position)
-	end
-
-	local function paso()
-		local mx, my = dx, dy
-		dx, dy = 0, 0
-
-		local cam = workspace.CurrentCamera
-
-		if not (cam and rootPart and rootPart.Parent and GH.CazaModo()) or cam.CameraType ~= Enum.CameraType.Custom
-			or V4D.Activo() or ObtenerObjetivoLock() then
-			restaurar()
-			return
-		end
-
-		if not GH.camLibre then
-			local l = cam.CFrame.LookVector
-			yaw = math.atan2(-l.X, -l.Z)
-			pitch = math.asin(math.clamp(l.Y, -1, 1))
-			GH.camLibre = {}
-			mx, my = 0, 0
-		end
-
-		local sens = SENS
-		pcall(function()
-			sens = SENS * UserSettings():GetService("UserGameSettings").MouseSensitivity
-		end)
-
-		-- boca abajo, "derecha en pantalla" es el giro contrario
-		local invertido = math.cos(pitch) < 0 and -1 or 1
-
-		yaw = yaw - mx * sens * invertido
-		pitch = (pitch - my * sens * 0.77 + math.pi) % (2 * math.pi) - math.pi
-		GH.camLibre.yaw, GH.camLibre.pitch = yaw, pitch
-
-		local rot = CFrame.Angles(0, yaw, 0) * CFrame.Angles(pitch, 0, 0)
-		local dist = (cam.CFrame.Position - cam.Focus.Position).Magnitude -- zoom normal de Roblox
-		local foco = rootPart.Position + Vector3.new(0, 1.5, 0)
-
-		if UserInputService.MouseBehavior == Enum.MouseBehavior.LockCenter and dist > 1 then
-			foco = foco + rot.RightVector * 1.75 -- hombro del shift-lock
-		end
-
-		local atras = -rot.LookVector * dist
-		local choque = dist > 1 and workspace:Raycast(foco, atras, ParamsPersonaje())
-
-		if choque and choque.Instance.Transparency < 0.5 then
-			atras = atras.Unit * math.max((choque.Position - foco).Magnitude - 0.5, 0.5)
-		end
-
-		if not (EsFinito(foco) and EsFinito(atras)) then return end
-
-		cam.CFrame = rot + (foco + atras)
-		cam.Focus = CFrame.new(foco)
-	end
-
-	-- mira real tambien boca abajo
-	local miraBase = GH.MiraCruda
-
-	GH.MiraCruda = function(cam)
-		cam = cam or workspace.CurrentCamera
-		if not (GH.camLibre and cam) then return miraBase(cam) end
-
-		local dir = cam.CFrame.LookVector
-
-		if GH.AIM_MOUSE and UserInputService.MouseEnabled
-			and UserInputService.MouseBehavior ~= Enum.MouseBehavior.LockCenter then
-			local m = UserInputService:GetMouseLocation()
-			dir = cam:ViewportPointToRay(m.X, m.Y).Direction.Unit
-		end
-
-		local h = Vector3.new(dir.X, 0, dir.Z)
-		h = h.Magnitude > 0.01 and h.Unit or cam.CFrame.RightVector:Cross(-Vector3.yAxis)
-
-		return dir, h, math.asin(math.clamp(dir.Y, -1, 1))
-	end
-
-	local startBase, stopBase = M.Start, M.Stop
-
-	M.Start = function(Keys)
-		local yaEstaba = _isActive
-		startBase(Keys)
-		if yaEstaba then return end
-
-		table.insert(_conns, UserInputService.InputChanged:Connect(function(input, procesado)
-			local raton = input.UserInputType == Enum.UserInputType.MouseMovement
-				and UserInputService.MouseBehavior ~= Enum.MouseBehavior.Default
-			local dedo = input.UserInputType == Enum.UserInputType.Touch and not procesado
-
-			if raton or dedo then
-				dx, dy = dx + input.Delta.X, dy + input.Delta.Y
-			end
-		end))
-
-		RunService:BindToRenderStep(NOMBRE, Enum.RenderPriority.Camera.Value + 1, paso)
-	end
-
-	M.Stop = function()
-		pcall(RunService.UnbindFromRenderStep, RunService, NOMBRE)
-		restaurar()
-		stopBase()
-	end
-end)()
+-- v29: la camara es 100 % la de Roblox. Suelta la camara 360 si una version anterior la dejo enganchada
+pcall(function() RunService:UnbindFromRenderStep("AFO_Camara360") end)
 
 return M
