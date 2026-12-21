@@ -1,3 +1,5 @@
+-- Gravity Paradox v27 (camara con giro vertical de 360 grados en vuelo)
+-- Gravity Paradox v26 (combate aereo: piedra, maniobras de pelea con lock, mega turbo restaurado)
 -- Gravity Paradox v24 (sobre v23: modo caza sin teclas = sin movimiento, sin llama, mucha mas agilidad, postcombustion con doble toque en W)
 -- Gravity Paradox v23 (sobre v22: MODO CAZA: vuelo estilo caza con alabeo 3D, postcombustion, toneles, loops, Immelmann y Split-S; V alterna con el vuelo clasico)
 -- Gravity Paradox v21 (sobre v20: dash adelante/atras/laterales con +25% de potencia, ajustable con GH.POTENCIA_DASH)
@@ -118,15 +120,15 @@ local TECLA_DASH = Enum.KeyCode.Q
 local TECLA_VUELO = Enum.KeyCode.C
 
 local DISTANCIA_DASH = 267
-local DURACION_DASH = 0.8
+local DURACION_DASH = 0.45
 local GIRO_DASH = 4.5
 local ZONA_MUERTA_Y_DASH = 0.15
 local ESCALA_ONDA_MEGA = 0.55
-local ENFRIAMIENTO_DASH = 0.35
-local DISTANCIA_DASH_ATRAS = 117
-local DURACION_DASH_ATRAS = 0.56
-local DISTANCIA_DASH_LATERAL = 175.5
-local DURACION_DASH_LATERAL = 0.56
+local ENFRIAMIENTO_DASH = 0.2
+local DISTANCIA_DASH_ATRAS = 90
+local DURACION_DASH_ATRAS = 0.3
+local DISTANCIA_DASH_LATERAL = 60
+local DURACION_DASH_LATERAL = 0.25
 local BUFFER_DASH = 0.18
 local ACEL_DASH = 100000
 
@@ -294,12 +296,7 @@ end
 local function DireccionDash(tipo, cam)
 	-- v23: en modo caza el dash sale a lo largo de la NARIZ (adelante / atras) o del ALA (izq / der)
 	if GH.CazaControl and GH.CazaControl() and GH.cz.sync then
-		local o = GH.cz.ori
-
-		if tipo == "adelante" then return o.LookVector end
-		if tipo == "atras" then return -o.LookVector end
-
-		return tipo == "izq" and -o.RightVector or o.RightVector
+		return GH.DirDash(tipo)
 	end
 
 	if tipo == "adelante" then
@@ -1926,7 +1923,7 @@ local function ActualizarFuerzas()
 
 		local deseada = cam and DireccionDash(dash.tipo, cam)
 
-		if deseada then
+		if deseada and not GH.CazaControl() then
 			local nueva = GirarHacia(dash.dir, deseada, GIRO_DASH * dtImp)
 
 			if EsFinito(nueva) and nueva.Magnitude > 0.5 then
@@ -4858,11 +4855,14 @@ function Pose.Actualizar(dt)
 		and (UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) or UserInputService:IsKeyDown(Enum.KeyCode.RightControl))
 	local mueve = conInput or subiendo or bajando
 
-	-- v23: modo caza: WASD / Space / Ctrl son mando de vuelo: pose de vuelo hacia adelante mientras avanzas (parado = pose normal)
-	if GH.CazaModo() and GH.cz.sync and GH.cz.speed > 12 then
-		kw, ks, ka, kd = true, false, false, false
-		subiendo, bajando, mueve = false, false, true
+	if GH.camLibre and not escribiendo then
+		kw = UserInputService:IsKeyDown(Enum.KeyCode.W)
+		ks = UserInputService:IsKeyDown(Enum.KeyCode.S)
+		ka = UserInputService:IsKeyDown(Enum.KeyCode.A)
+		kd = UserInputService:IsKeyDown(Enum.KeyCode.D)
 	end
+
+	
 	local shift = false -- v12: mecanica de Shift eliminada
 
 	-- v16: dash lateral = la pose lateral normal (izq/der) mantenida mientras dura el dash. Se fuerzan las teclas de la pose
@@ -6721,12 +6721,7 @@ end
 function GH.PasoMegaSubida(dt)
 	local mu = GH.megaUp
 
-	-- v23: en modo caza Space es la palanca (tirar), no hay mega subida
-	if GH.CAZA.ACTIVO then
-		GH.FinMegaSubida()
-
-		return
-	end
+	
 	local libre = isFloating and isHoldingSpace and not isSlamming
 		and not mega.activo and mega.agarre == nil
 		and UserInputService:GetFocusedTextBox() == nil
@@ -7296,6 +7291,7 @@ function M.Start(Keys)
 		local kc = input.KeyCode
 
 		if kc == Enum.KeyCode.Space then
+			GH.CazaToque(kc)
 			isHoldingSpace = true
 
 			-- v11: con el vuelo activo Space ya NO da un salto: se mantiene para subir y, pasado
@@ -7318,16 +7314,12 @@ function M.Start(Keys)
 			Pose.IniciarBloqueo()
 		elseif kc == GH.CAZA.TECLA_ALTERNAR then
 			GH.CazaAlternar()
-		elseif kc == Enum.KeyCode.A or kc == Enum.KeyCode.D then
+		elseif kc == Enum.KeyCode.A or kc == Enum.KeyCode.D or kc == Enum.KeyCode.S or kc == Enum.KeyCode.LeftControl then
 			GH.CazaToque(kc)
+
 		elseif kc == Enum.KeyCode.W then
+
 			GH.CazaToqueW()
-		elseif kc == GH.CAZA.TECLA_LOOP then
-			GH.CazaManiobra("loop")
-		elseif kc == GH.CAZA.TECLA_IMMELMANN then
-			GH.CazaManiobra("immelmann")
-		elseif kc == GH.CAZA.TECLA_SPLITS then
-			GH.CazaManiobra("splits")
 		end
 	end)
 
@@ -7539,17 +7531,18 @@ function M.IsActive()
 end
 
 -- =====================================================================
--- v25: PIEDRA AEREA. Pega TODO este bloque en tu script JUSTO ANTES de la ultima linea "return M".
---   Sin teclas        : clavado en el aire (no caes, no derivas, miras donde sea)
---   W / S / A / D     : adelante (hacia la mira) / atras / laterales, respuesta inmediata
---   Space / Ctrl      : subir / bajar
---   Toque corto       : paso corto (ajuste fino para golpear). Mantener = velocidad completa
---   Doble toque W     : postcombustion (manten el 2o toque)
---   Doble toque A / D : tonel evasivo      E / R / X : loop / Immelmann / Split-S
+-- v26: COMBATE AEREO
+--   Sin teclas       : clavado en el aire como una piedra
+--   W / S / A / D    : moverte. Con lock, W va directo al objetivo y se detiene a distancia de golpe
+--   Space / Ctrl     : subir / bajar.  Mantener Space = mega turbo hacia arriba
+--   Doble A / D      : FLANQUEO (con lock: rodeas 90 grados al rival sin dejar de mirarlo)
+--   Doble S          : POR LA ESPALDA (con lock: saltas sobre el rival y caes detras)
+--   Doble Space      : DESDE ARRIBA (con lock: apareces encima de su cabeza)
+--   Doble Ctrl       : EMBESTIDA (con lock: te lanzas directo hasta el)
+--   Doble W          : postcombustion
 -- =====================================================================
 ;(function()
-	-- CAUSA DE LA CAIDA LIBRE: al inclinarte, el Humanoid entraba en "FallingDown", el guardian lo tomaba
-	-- como "el juego controla al personaje" y apagaba la antigravedad.
+	-- al inclinarte, el Humanoid entraba en FallingDown y el guardian apagaba la antigravedad
 	table.insert(estadosVuelo, Enum.HumanoidStateType.FallingDown)
 
 	local integridadBase = GH.Integridad
@@ -7563,7 +7556,6 @@ end
 
 		local motivo = integridadBase()
 
-		-- diagnostico: si algo mas te quita el vuelo, sale en la consola (F9)
 		if motivo and motivo ~= ultimoMotivo then warn("[GravityParadox] vuelo cedido: " .. motivo) end
 		ultimoMotivo = motivo
 
@@ -7571,21 +7563,26 @@ end
 	end
 
 	local S = {
-		VEL_TOQUE = 70,       -- velocidad al empezar a pulsar (precision)
-		VEL_COMBATE = 165,    -- velocidad manteniendo la tecla
-		VEL_POSTCOMB = 340,
-		VEL_MANIOBRA = 140,   -- loops y toneles
-		ARRANQUE = 0.12,      -- segundos de VEL_TOQUE a VEL_COMBATE
-		ANCLA_FUERZA = 20,    -- cuanto te devuelve a tu sitio si te empujan
-		ANCLA_SOLTAR = 8,     -- si el juego te mueve mas de esto (studs), se ancla en el sitio nuevo
-		GIRO = 35,            -- rapidez con la que el cuerpo sigue la mira
+		VEL_TOQUE = 120,          -- velocidad al empezar a pulsar
+		VEL_COMBATE = 210,        -- velocidad manteniendo la tecla
+		VEL_POSTCOMB = 380,
+		ARRANQUE = 0.06,          -- segundos hasta la velocidad completa
+		ZONA_MUERTA_PITCH = 28,   -- grados: mirar arriba/abajo menos que esto NO te mueve en vertical
+		DIST_GOLPE = 4.5,         -- con lock, W se detiene a esta distancia
+		ALCANCE_LOCK = 200,       -- maniobras y orientacion sobre el objetivo hasta esta distancia
+		ANCLA_FUERZA = 25,
+		ANCLA_SOLTAR = 8,
+		GIRO = 45,
+		MANIOBRA_DUR = 0.18,
+		MANIOBRA_ENFRIAR = 0.35,
+		DOBLE_TOQUE = 0.25,
 	}
 
-	GH.CAZA.BARRIL_DURACION = 0.28
-	GH.CAZA.BARRIL_RADIO = 7
-
+	local Y = Vector3.yAxis
 	local ancla, tEntrada, ult = nil, nil, 0
-	local alabeo, rumboPrev = 0, nil
+	local maniobra, listo = nil, 0
+	local toques = {}
+	local yaw, pitch, roll = nil, 0, 0
 
 	local function tecla(k)
 		return UserInputService:GetFocusedTextBox() == nil and UserInputService:IsKeyDown(Enum.KeyCode[k])
@@ -7595,50 +7592,213 @@ end
 		return (tecla(mas) and 1 or 0) - (tecla(menos) and 1 or 0)
 	end
 
+	local function horizontal(v, respaldo)
+		local h = Vector3.new(v.X, 0, v.Z)
+
+		return h.Magnitude > 0.01 and h.Unit or respaldo
+	end
+
+	local function objetivoLock()
+		local t = ObtenerObjetivoLock()
+
+		if t and (t.Position - rootPart.Position).Magnitude <= S.ALCANCE_LOCK then return t end
+
+		return nil
+	end
+
+	-- "adelante" y "derecha" de combate. Con lock = hacia el rival. Sin lock = mira con zona muerta vertical
+	local function ejes()
+		local aim = GH.DireccionMira() or rootPart.CFrame.LookVector
+		local plano = horizontal(aim, GH.yawSuave or Vector3.zAxis)
+		local t = objetivoLock()
+		local fwd, dist
+
+		if t then
+			local d = t.Position - rootPart.Position
+
+			dist = d.Magnitude
+			fwd = dist > 0.1 and d.Unit or plano
+			plano = horizontal(d, plano)
+		else
+			local p = math.asin(math.clamp(aim.Y, -1, 1))
+			local zona, maximo = math.rad(S.ZONA_MUERTA_PITCH), math.rad(85)
+			local e = math.sign(p) * math.clamp((math.abs(p) - zona) / (maximo - zona), 0, 1) * maximo
+
+			fwd = plano * math.cos(e) + Y * math.sin(e)
+		end
+
+		local derecha = plano:Cross(Y)
+		if GH.camLibre and not t then derecha = workspace.CurrentCamera.CFrame.RightVector end
+
+		return fwd, derecha, t, dist
+	end
+
+	GH.DirDash = function(tipo)
+		local fwd, derecha = ejes()
+
+		if tipo == "adelante" then return fwd end
+		if tipo == "atras" then return -fwd end
+
+		return tipo == "izq" and -derecha or derecha -- laterales siempre 100 % horizontales
+	end
+
+	local function suave(s)
+		return 1 - (1 - s) ^ 3
+	end
+
+	-- cada maniobra devuelve una funcion: avance (0..1) -> posicion
+	local function crearManiobra(clave)
+		local fwd, derecha, t = ejes()
+		local p0 = rootPart.Position
+		local plano = horizontal(fwd, rootPart.CFrame.LookVector)
+
+		local function vivo()
+			return t and t.Parent
+		end
+
+		local ultimaT = t and t.Position
+
+		local function rival()
+			if vivo() then ultimaT = t.Position end
+
+			return ultimaT
+		end
+
+		if clave == "A" or clave == "D" then
+			local lado = clave == "D" and 1 or -1
+
+			if not t then
+				return function(s) return p0 + derecha * (lado * 30 * suave(s)) end
+			end
+
+			local off = p0 - t.Position
+			local radio = Vector3.new(off.X, 0, off.Z).Magnitude
+			local dir = horizontal(off, -plano)
+
+			return function(s)
+				local k = suave(s)
+				local r = radio + (math.clamp(radio, 6, 16) - radio) * k
+				local d = CFrame.Angles(0, lado * math.pi / 2 * k, 0):VectorToWorldSpace(dir)
+
+				return rival() + d * r + Y * (off.Y * (1 - k))
+			end
+		elseif clave == "S" then
+			if not t then
+				return function(s) return p0 + (-plano * 35 + Y * 12) * suave(s) end
+			end
+
+			return function(s)
+				local k = suave(s)
+				local pos = rival()
+				local espalda = horizontal(t.CFrame.LookVector, plano)
+				local fin = pos - espalda * 5
+				local alto = pos + Y * 22
+
+				return p0:Lerp(alto, k):Lerp(alto:Lerp(fin, k), k)
+			end
+		elseif clave == "Space" then
+			if not t then
+				return function(s) return p0 + Y * (35 * suave(s)) end
+			end
+
+			return function(s) return p0:Lerp(rival() + Y * 11 - plano * 2, suave(s)) end
+		else
+			if not t then
+				local hit = workspace:Raycast(p0, -Y * 44, ParamsPersonaje())
+				local baja = hit and math.max((p0 - hit.Position).Magnitude - 4, 0) or 40
+
+				return function(s) return p0 - Y * (baja * suave(s)) end
+			end
+
+			local desde = (p0 - t.Position)
+			desde = desde.Magnitude > 0.1 and desde.Unit or -plano
+
+			return function(s) return p0:Lerp(rival() + desde * S.DIST_GOLPE, suave(s)) end
+		end
+	end
+
+	GH.CazaToque = function(kc)
+		if not GH.CazaControl() or UserInputService:GetFocusedTextBox() then return end
+
+		local clave = kc == Enum.KeyCode.LeftControl and "Ctrl" or kc.Name
+		local ahora = tick()
+
+		if ahora - (toques[clave] or 0) < S.DOBLE_TOQUE and ahora >= listo then
+			toques[clave] = 0
+			listo = ahora + S.MANIOBRA_DUR + S.MANIOBRA_ENFRIAR
+			maniobra = { t0 = ahora, ruta = crearManiobra(clave) }
+		else
+			toques[clave] = ahora
+		end
+	end
+
 	GH.CazaVelocidad = function()
 		local z = GH.cz
 		if not z.sync then GH.CazaSync() end
 
 		local ahora = tick()
-		if ahora - ult > 0.1 then ancla, tEntrada = nil, nil end -- veniamos de un dash, agarre, etc.
+		local dt = math.clamp(ahora - ult, 1 / 240, 1 / 30)
+
+		if ahora - ult > 0.1 then -- veniamos de un dash, agarre, etc.
+			ancla, tEntrada = nil, nil
+			if maniobra and ahora - maniobra.t0 > S.MANIOBRA_DUR then maniobra = nil end
+		end
+
 		ult = ahora
 		vuelo.ult = ahora
 
-		local aim = GH.DireccionMira() or rootPart.CFrame.LookVector
-		local plano = GH.yawSuave or Vector3.new(aim.X, 0, aim.Z)
-		plano = plano.Magnitude > 0.01 and plano.Unit or Vector3.zAxis
-		local derecha = plano:Cross(Vector3.yAxis)
-
-		local dir = aim * eje("W", "S") + derecha * eje("D", "A")
-		local subir = eje("Space", "LeftControl")
-		if subir == 0 and tecla("RightControl") then subir = -1 end
-		dir = dir + Vector3.new(0, subir, 0)
-
+		local fwd, derecha, t, dist = ejes()
 		local v
 
-		if z.man or z.barril then
+		if maniobra then
+			local s = math.clamp((ahora - maniobra.t0) / S.MANIOBRA_DUR, 0, 1)
+
 			ancla, tEntrada = nil, nil
-			v = z.ori.LookVector * S.VEL_MANIOBRA + z.vt
-		elseif dir.Magnitude > 0.01 then
-			ancla = nil
-			tEntrada = tEntrada or ahora
+			v = (maniobra.ruta(s) - rootPart.Position) / dt
+			if v.Magnitude > 1200 then v = v.Unit * 1200 end
 
-			local k = math.clamp((ahora - tEntrada) / S.ARRANQUE, 0, 1)
-			local rap = S.VEL_TOQUE + (S.VEL_COMBATE - S.VEL_TOQUE) * k
-			if z.postcomb and tecla("W") then rap = S.VEL_POSTCOMB end
-
-			v = dir.Unit * rap
-		else
-			local pos = rootPart.Position
-
-			if tEntrada then -- acaba de soltar: frenada en el mismo frame
-				tEntrada = nil
-				rootPart.AssemblyLinearVelocity = Vector3.zero
-			elseif not ancla or (ancla - pos).Magnitude > S.ANCLA_SOLTAR then
-				ancla = pos
+			if s >= 1 then
+				maniobra = nil
+				v = Vector3.zero
 			end
+		else
+			local frente = eje("W", "S")
+			if t and frente > 0 and dist <= S.DIST_GOLPE then frente = 0 end
 
-			v = ancla and (ancla - pos) * S.ANCLA_FUERZA or Vector3.zero
+			local subir = eje("Space", "LeftControl")
+			if subir == 0 and tecla("RightControl") then subir = -1 end
+
+			local dir = fwd * frente + derecha * eje("D", "A") + Y * subir
+			local megaUp = GH.megaUp.activo and tecla("Space")
+
+			if megaUp or dir.Magnitude > 0.01 then
+				ancla = nil
+				tEntrada = tEntrada or ahora
+
+				local k = math.clamp((ahora - tEntrada) / S.ARRANQUE, 0, 1)
+				local rap = S.VEL_TOQUE + (S.VEL_COMBATE - S.VEL_TOQUE) * k
+				if z.postcomb and tecla("W") then rap = S.VEL_POSTCOMB end
+
+				if megaUp then
+					v = horizontal(fwd * frente + derecha * eje("D", "A"), Vector3.zero) * rap + Y * GH.VEL_MEGA_SUBIDA
+				else
+					v = dir.Unit * rap
+
+					-- no atravesar al rival al llegar
+					if t and frente > 0 then v = v.Unit * math.min(rap, (dist - S.DIST_GOLPE) / dt * 0.5 + 20) end
+				end
+			else
+				local pos = rootPart.Position
+
+				if tEntrada then
+					tEntrada = nil
+					rootPart.AssemblyLinearVelocity = Vector3.zero
+				elseif not ancla or (ancla - pos).Magnitude > S.ANCLA_SOLTAR then
+					ancla = pos
+				end
+
+				v = ancla and (ancla - pos) * S.ANCLA_FUERZA or Vector3.zero
+			end
 		end
 
 		z.vel, z.speed = v, v.Magnitude
@@ -7646,16 +7806,9 @@ end
 		return v, ACEL_DASH
 	end
 
-	local orientarBase = GH.CazaOrientar
-
+	-- orientacion por yaw y pitch separados: el cuerpo nunca puede voltearse ni hacer piruetas
 	GH.CazaOrientar = function(dt)
 		local z = GH.cz
-
-		-- loops y toneles usan la rotacion original
-		if z.man or z.barril then
-			rumboPrev = nil
-			return orientarBase(dt)
-		end
 
 		if not (GH.gyro and GH.gyro.Parent == rootPart) then GH.CrearGiro() end
 		local g = GH.gyro
@@ -7669,23 +7822,178 @@ end
 
 		g.Enabled = true
 		g.Responsiveness = 200
-
 		dt = math.clamp(dt, 1 / 240, 0.1)
 
 		local aim = GH.DireccionMira() or rootPart.CFrame.LookVector
-		local rumbo = math.atan2(-aim.X, -aim.Z)
-		local giro = rumboPrev and ((rumbo - rumboPrev + math.pi) % (2 * math.pi) - math.pi) / dt or 0
-		rumboPrev = rumbo
+		local t = objetivoLock()
 
-		local objetivo = math.clamp(giro * 0.12, -1, 1) - eje("D", "A") * math.rad(35)
-		alabeo = alabeo + (objetivo - alabeo) * (1 - math.exp(-18 * dt))
+		if t then
+			local d = t.Position - rootPart.Position
+			if d.Magnitude > 0.1 then aim = d.Unit end
+		end
 
-		local meta = CFrame.lookAt(Vector3.zero, aim) * CFrame.Angles(0, 0, alabeo)
+		if not yaw then
+			local l = rootPart.CFrame.LookVector
+			yaw = math.atan2(-l.X, -l.Z)
+		end
 
-		z.ori = z.ori:Lerp(meta, 1 - math.exp(-S.GIRO * dt))
-		z.wX, z.wY, z.wZ, z.giro = 0, 0, 0, math.abs(giro)
-		z.cfEsc = z.ori
+		local meta = yaw
+
+		if aim.X * aim.X + aim.Z * aim.Z > 0.03 then meta = math.atan2(-aim.X, -aim.Z) end
+
+		local k = 1 - math.exp(-S.GIRO * dt)
+		local metaPitch = GH.megaUp.activo and 0 or math.clamp(math.asin(math.clamp(aim.Y, -1, 1)), -math.rad(70), math.rad(70))
+
+		local libre = GH.camLibre
+		if libre and not t and libre.pitch and math.abs(libre.pitch) > math.rad(70) and not GH.megaUp.activo then
+			meta, metaPitch = libre.yaw, libre.pitch
+		end
+
+		yaw = yaw + ((meta - yaw + math.pi) % (2 * math.pi) - math.pi) * k
+		pitch = pitch + ((metaPitch - pitch + math.pi) % (2 * math.pi) - math.pi) * k
+		roll = roll + (-eje("D", "A") * math.rad(20) - roll) * (1 - math.exp(-20 * dt))
+
+		z.ori = CFrame.Angles(0, yaw, 0) * CFrame.Angles(pitch, 0, 0) * CFrame.Angles(0, 0, roll)
+		z.wX, z.wY, z.wZ, z.giro = 0, 0, 0, 0
 		g.CFrame = z.ori
+	end
+
+	local apagarBase = GH.CazaApagar
+
+	GH.CazaApagar = function()
+		maniobra, ancla, tEntrada, yaw = nil, nil, nil, nil
+		pitch, roll = 0, 0
+		apagarBase()
+	end
+end)()
+
+-- =====================================================================
+-- v27: CAMARA 360. Mientras vuelas puedes dar la vuelta completa en vertical (igual que en horizontal).
+-- Se gira como siempre: clic derecho + arrastrar, shift-lock o primera persona (en movil, arrastrando).
+-- Con lock activo la camara la sigue manejando tu sistema de lock.
+-- =====================================================================
+;(function()
+	local NOMBRE = "AFO_Camara360"
+	local SENS = math.rad(0.5)
+	local yaw, pitch = 0, 0
+	local dx, dy = 0, 0
+
+	local function restaurar()
+		if not GH.camLibre then return end
+
+		GH.camLibre = nil
+
+		local cam = workspace.CurrentCamera
+		if not cam then return end
+
+		-- devolver la camara derecha a Roblox, mirando al mismo sitio
+		local l = cam.CFrame.LookVector
+		local h = Vector3.new(l.X, 0, l.Z)
+		h = h.Magnitude > 0.01 and h.Unit or Vector3.new(-math.sin(yaw), 0, -math.cos(yaw))
+
+		local p = math.clamp(math.asin(math.clamp(l.Y, -1, 1)), -math.rad(75), math.rad(75))
+		local dist = (cam.CFrame.Position - cam.Focus.Position).Magnitude
+		local dir = h * math.cos(p) + Vector3.new(0, math.sin(p), 0)
+
+		cam.CFrame = CFrame.lookAt(cam.Focus.Position - dir * dist, cam.Focus.Position)
+	end
+
+	local function paso()
+		local mx, my = dx, dy
+		dx, dy = 0, 0
+
+		local cam = workspace.CurrentCamera
+
+		if not (cam and rootPart and rootPart.Parent and GH.CazaModo()) or cam.CameraType ~= Enum.CameraType.Custom
+			or V4D.Activo() or ObtenerObjetivoLock() then
+			restaurar()
+			return
+		end
+
+		if not GH.camLibre then
+			local l = cam.CFrame.LookVector
+			yaw = math.atan2(-l.X, -l.Z)
+			pitch = math.asin(math.clamp(l.Y, -1, 1))
+			GH.camLibre = {}
+			mx, my = 0, 0
+		end
+
+		local sens = SENS
+		pcall(function()
+			sens = SENS * UserSettings():GetService("UserGameSettings").MouseSensitivity
+		end)
+
+		-- boca abajo, "derecha en pantalla" es el giro contrario
+		local invertido = math.cos(pitch) < 0 and -1 or 1
+
+		yaw = yaw - mx * sens * invertido
+		pitch = (pitch - my * sens * 0.77 + math.pi) % (2 * math.pi) - math.pi
+		GH.camLibre.yaw, GH.camLibre.pitch = yaw, pitch
+
+		local rot = CFrame.Angles(0, yaw, 0) * CFrame.Angles(pitch, 0, 0)
+		local dist = (cam.CFrame.Position - cam.Focus.Position).Magnitude -- zoom normal de Roblox
+		local foco = rootPart.Position + Vector3.new(0, 1.5, 0)
+
+		if UserInputService.MouseBehavior == Enum.MouseBehavior.LockCenter and dist > 1 then
+			foco = foco + rot.RightVector * 1.75 -- hombro del shift-lock
+		end
+
+		local atras = -rot.LookVector * dist
+		local choque = dist > 1 and workspace:Raycast(foco, atras, ParamsPersonaje())
+
+		if choque and choque.Instance.Transparency < 0.5 then
+			atras = atras.Unit * math.max((choque.Position - foco).Magnitude - 0.5, 0.5)
+		end
+
+		cam.CFrame = rot + (foco + atras)
+		cam.Focus = CFrame.new(foco)
+	end
+
+	-- mira real tambien boca abajo
+	local miraBase = GH.MiraCruda
+
+	GH.MiraCruda = function(cam)
+		cam = cam or workspace.CurrentCamera
+		if not (GH.camLibre and cam) then return miraBase(cam) end
+
+		local dir = cam.CFrame.LookVector
+
+		if GH.AIM_MOUSE and UserInputService.MouseEnabled
+			and UserInputService.MouseBehavior ~= Enum.MouseBehavior.LockCenter then
+			local m = UserInputService:GetMouseLocation()
+			dir = cam:ViewportPointToRay(m.X, m.Y).Direction.Unit
+		end
+
+		local h = Vector3.new(dir.X, 0, dir.Z)
+		h = h.Magnitude > 0.01 and h.Unit or cam.CFrame.RightVector:Cross(-Vector3.yAxis)
+
+		return dir, h, math.asin(math.clamp(dir.Y, -1, 1))
+	end
+
+	local startBase, stopBase = M.Start, M.Stop
+
+	M.Start = function(Keys)
+		local yaEstaba = _isActive
+		startBase(Keys)
+		if yaEstaba then return end
+
+		table.insert(_conns, UserInputService.InputChanged:Connect(function(input, procesado)
+			local raton = input.UserInputType == Enum.UserInputType.MouseMovement
+				and UserInputService.MouseBehavior ~= Enum.MouseBehavior.Default
+			local dedo = input.UserInputType == Enum.UserInputType.Touch and not procesado
+
+			if raton or dedo then
+				dx, dy = dx + input.Delta.X, dy + input.Delta.Y
+			end
+		end))
+
+		RunService:BindToRenderStep(NOMBRE, Enum.RenderPriority.Camera.Value + 1, paso)
+	end
+
+	M.Stop = function()
+		pcall(RunService.UnbindFromRenderStep, RunService, NOMBRE)
+		restaurar()
+		stopBase()
 	end
 end)()
 
