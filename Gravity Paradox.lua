@@ -118,9 +118,9 @@ local DURACION_DASH_ATRAS = 0.3
 local DISTANCIA_DASH_LATERAL = 80
 local DURACION_DASH_LATERAL = 0.3
 local BUFFER_DASH = 0.18
-local ACEL_DASH = 100000
+local ACEL_DASH = 4000
 
-local AGARRE_ACTIVO = true
+local AGARRE_ACTIVO = false
 local AGARRE_DISTANCIA = 14
 local AGARRE_ANTICIPACION = 0.05
 local AGARRE_TOLERANCIA = 12
@@ -178,7 +178,7 @@ local GH = {
 	FACTOR_SALIDA_DASH = 1.15,
 	FACTOR_SALIDA_ENTRADA = 0.6,
 	ACEL_INERCIA_DASH = 10,
-	INERCIA_DASH = 2.2,
+	INERCIA_DASH = 0,
 	INERCIA_ARRASTRE = 1.0,
 	VEL_SUBIR = 220,
 	VEL_BAJAR = 300,
@@ -3522,7 +3522,7 @@ local POSE_UMBRAL_ENTRADA = 0.35
 local POSE_DASH_VEL = 3.0
 
 local POSE_N = {
-	COMPENSACION_ALTURA = 1.5,
+	COMPENSACION_ALTURA = 0,
 	PARADA_ESTATICA = 0.01,
 	TIEMPO_QUIETO = 1.2,
 	TIEMPO_TRANSICION = 0.15,
@@ -3542,7 +3542,7 @@ local POSE_N = {
 }
 
 local POSE_T = {
-	COMPENSACION_ALTURA = 2,
+	COMPENSACION_ALTURA = 0,
 	INCLINACION_GRADOS = 25,
 	FRAME_CONGELADO = 0.1,
 	AMPLITUD_LEVITACION = 0.15,
@@ -3550,7 +3550,7 @@ local POSE_T = {
 }
 
 local POSE_M = {
-	COMPENSACION_ALTURA = 2,
+	COMPENSACION_ALTURA = 0,
 	INCLINACION_GRADOS = 45,
 	AMPLITUD_LEVITACION = 0.2,
 	FRECUENCIA_LEVITACION = 1.5,
@@ -6428,6 +6428,7 @@ function GH.CargarAnimaciones()
 end
 
 local function SetupCharacter(newCharacter)
+	GH.eq = nil
 	estadosPrevios = {}
 	LimpiarConexionesPersonaje()
 	Pose.Destruir()
@@ -6997,11 +6998,69 @@ function GH.Enderezar()
 	local cf = rootPart.CFrame
 	local plano = Vector3.new(cf.LookVector.X, 0, cf.LookVector.Z)
 
+	-- acostado boca arriba o boca abajo el LookVector es vertical: el frente sale del lado derecho
+	if plano.Magnitude <= 0.05 then
+		plano = Vector3.yAxis:Cross(Vector3.new(cf.RightVector.X, 0, cf.RightVector.Z))
+	end
+
 	if cf.UpVector.Y < 0.999 and plano.Magnitude > 0.05 then
 		rootPart.CFrame = CFrame.lookAt(cf.Position, cf.Position + plano.Unit)
 	end
 
 	rootPart.AssemblyAngularVelocity = Vector3.zero
+end
+
+-- Tras volar o caer en picada queda inercia: durante unos segundos no se permite tropezar y,
+-- si un choque tumba el cuerpo, se vuelve a poner de pie.
+GH.EQ = { DURACION = 4, MAXIMO = 15, INCLINACION_MIN = 0.7 }
+
+function GH.SoltarEquilibrio()
+	if not GH.eq then return end
+
+	GH.eq = nil
+
+	if humanoid then
+		pcall(humanoid.SetStateEnabled, humanoid, Enum.HumanoidStateType.FallingDown, true)
+		pcall(humanoid.SetStateEnabled, humanoid, Enum.HumanoidStateType.Ragdoll, true)
+	end
+end
+
+function GH.IniciarEquilibrio()
+	if not CuerpoLibre() then return end
+
+	GH.eq = { t0 = tick() }
+
+	pcall(humanoid.SetStateEnabled, humanoid, Enum.HumanoidStateType.FallingDown, false)
+	pcall(humanoid.SetStateEnabled, humanoid, Enum.HumanoidStateType.Ragdoll, false)
+end
+
+function GH.PasoEquilibrio()
+	local eq = GH.eq
+
+	if not eq then return end
+
+	-- sentado, anclado, PlatformStand, 4D o Fly: otro sistema manda sobre el cuerpo
+	if not CuerpoLibre() or EstaSuspendido() or V4D.Activo() or rawget(ENV, "AFO_FLYSTATE") == true then
+		GH.SoltarEquilibrio()
+
+		return
+	end
+
+	local st = humanoid:GetState()
+	local enAire = humanoid.FloorMaterial == Enum.Material.Air
+	local caido = st == Enum.HumanoidStateType.FallingDown or st == Enum.HumanoidStateType.Ragdoll
+		or rootPart.CFrame.UpVector.Y < GH.EQ.INCLINACION_MIN
+
+	if caido then
+		GH.Enderezar()
+		humanoid:ChangeState(enAire and Enum.HumanoidStateType.Freefall or Enum.HumanoidStateType.GettingUp)
+	end
+
+	local edad = tick() - eq.t0
+
+	if edad >= GH.EQ.MAXIMO or (edad >= GH.EQ.DURACION and not caido and not enAire) then
+		GH.SoltarEquilibrio()
+	end
 end
 
 function GH.PasoFrenoAire()
@@ -7046,6 +7105,7 @@ function GH.PasoSalida()
 	if volando then
 		GH.volaba, GH.salida = true, nil
 		GH.freno = nil
+		GH.eq = nil -- en vuelo los estados los gestiona el propio vuelo
 
 		return
 	end
@@ -7054,9 +7114,11 @@ function GH.PasoSalida()
 		GH.volaba, GH.salida = false, tick()
 		GH.Enderezar()
 		GH.freno = { t0 = tick() }
+		GH.IniciarEquilibrio()
 	end
 
 	GH.PasoFrenoAire()
+	GH.PasoEquilibrio()
 
 	if not GH.salida or tick() - GH.salida < 0.8 then return end
 
@@ -7357,6 +7419,7 @@ function M.Stop()
 	DetenerAnimacionesCustom(0)
 	Pose.Destruir()
 	RestaurarEstadosSuelo()
+	GH.SoltarEquilibrio()
 	DestruirFuerzas()
 	FX.Destruir()
 	GH.megaUp.activo = false
@@ -7402,6 +7465,7 @@ end
 
 ;(function()
 	table.insert(estadosVuelo, Enum.HumanoidStateType.FallingDown)
+	table.insert(estadosVuelo, Enum.HumanoidStateType.Ragdoll)
 
 	local integridadBase = GH.Integridad
 	GH.Integridad = function()
@@ -7422,14 +7486,11 @@ end
 		DIST_GOLPE = 4.5,
 		ALCANCE_LOCK = 200,
 		GIRO = 45,
-		MANIOBRA_DUR = 0.18,
-		MANIOBRA_ENFRIAR = 0.35,
 		DOBLE_TOQUE = 0.25,
 	}
 
 	local Y = Vector3.yAxis
 	local tEntrada, ult = nil, 0
-	local maniobra, listo = nil, 0
 	local toques = {}
 	local yaw, pitch, roll = nil, 0, 0
 
@@ -7531,7 +7592,6 @@ end
 
 		if ahora - ult > 0.1 then
 			tEntrada = nil
-			if maniobra and ahora - maniobra.t0 > S.MANIOBRA_DUR then maniobra = nil end
 		end
 
 		ult = ahora
@@ -7540,50 +7600,34 @@ end
 		local fwd, derecha, t, dist = ejes()
 		local v
 
-		if maniobra then
-			local s = math.clamp((ahora - maniobra.t0) / S.MANIOBRA_DUR, 0, 1)
+		local frente = eje("W", "S")
+		if t and frente > 0 and dist <= S.DIST_GOLPE then frente = 0 end
 
-			tEntrada = nil
-			maniobra.extra = (maniobra.extra or Vector3.zero) + teclasDir() * (S.VEL_COMBATE * 0.6 * dt)
-			v = (maniobra.ruta(s) + maniobra.extra - rootPart.Position) / dt
-			if v.Magnitude > 1200 then v = v.Unit * 1200 end
+		local subir = eje("Space", "LeftControl")
+		if subir == 0 and tecla("RightControl") then subir = -1 end
 
-			if s >= 1 then
-				maniobra = nil
-				v = Vector3.zero
+		local dir = fwd * frente + derecha * eje("D", "A") + Y * subir
+		local megaUp = GH.megaUp.activo and tecla("Space")
+
+		if megaUp or dir.Magnitude > 0.01 then
+			tEntrada = tEntrada or ahora
+
+			local k = math.clamp((ahora - tEntrada) / S.ARRANQUE, 0, 1)
+			local rap = S.VEL_TOQUE + (S.VEL_COMBATE - S.VEL_TOQUE) * k
+			if z.postcomb and tecla("W") then rap = S.VEL_POSTCOMB end
+
+			if megaUp then
+				v = horizontal(fwd * frente + derecha * eje("D", "A"), Vector3.zero) * rap + Y * GH.VEL_MEGA_SUBIDA
+			else
+				v = dir.Unit * rap
+
+				if t and frente > 0 then v = v.Unit * math.min(rap, (dist - S.DIST_GOLPE) / dt * 0.5 + 20) end
 			end
 		else
-			local frente = eje("W", "S")
-			if t and frente > 0 and dist <= S.DIST_GOLPE then frente = 0 end
+			tEntrada = nil
+			rootPart.AssemblyLinearVelocity = Vector3.zero
 
-			local subir = eje("Space", "LeftControl")
-			if subir == 0 and tecla("RightControl") then subir = -1 end
-
-			local dir = fwd * frente + derecha * eje("D", "A") + Y * subir
-			local megaUp = GH.megaUp.activo and tecla("Space")
-
-			if megaUp or dir.Magnitude > 0.01 then
-				tEntrada = tEntrada or ahora
-
-				local k = math.clamp((ahora - tEntrada) / S.ARRANQUE, 0, 1)
-				local rap = S.VEL_TOQUE + (S.VEL_COMBATE - S.VEL_TOQUE) * k
-				if z.postcomb and tecla("W") then rap = S.VEL_POSTCOMB end
-
-				if megaUp then
-					v = horizontal(fwd * frente + derecha * eje("D", "A"), Vector3.zero) * rap + Y * GH.VEL_MEGA_SUBIDA
-				else
-					v = dir.Unit * rap
-
-					if t and frente > 0 then v = v.Unit * math.min(rap, (dist - S.DIST_GOLPE) / dt * 0.5 + 20) end
-				end
-			else
-				if tEntrada then
-					tEntrada = nil
-					rootPart.AssemblyLinearVelocity = Vector3.zero
-				end
-
-				v = Vector3.zero
-			end
+			v = Vector3.zero
 		end
 
 		z.vel, z.speed = v, v.Magnitude
@@ -7649,7 +7693,7 @@ end
 	local apagarBase = GH.CazaApagar
 
 	GH.CazaApagar = function()
-		maniobra, tEntrada, yaw = nil, nil, nil
+		tEntrada, yaw = nil, nil
 		pitch, roll = 0, 0
 		apagarBase()
 	end
