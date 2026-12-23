@@ -1797,16 +1797,6 @@ end
 
 function GH.CazaVisual(dt)
 	local C, z = GH.CAZA, GH.cz
-	local cam = workspace.CurrentCamera
-
-	if cam then
-		if not z.fovBase then z.fovBase = cam.FieldOfView end
-
-		local u = math.clamp((z.speed - C.VEL_CRUCERO) / (C.VEL_MAX - C.VEL_CRUCERO), 0, 1)
-		local objetivo = z.fovBase + C.FOV_EXTRA * u
-
-		cam.FieldOfView += (objetivo - cam.FieldOfView) * (1 - math.exp(-C.FOV_RATE * math.clamp(dt, 1 / 240, 0.1)))
-	end
 
 	local f = GH.CazaFxCrear()
 
@@ -1851,13 +1841,7 @@ function GH.CazaApagar()
 		f.vapor = false
 	end
 
-	if z.fovBase then
-		local cam = workspace.CurrentCamera
-
-		if cam then cam.FieldOfView = z.fovBase end
-
-		z.fovBase = nil
-	end
+	z.speed = 0 -- GH.FovPaso retira el FOV extra con suavidad
 end
 
 function GH.CazaDestruir()
@@ -7205,6 +7189,47 @@ function GH.Guardian(dt)
 	end
 end
 
+-- FOV: un unico dueno. Se guarda el FOV original al empezar el efecto y siempre se escribe original + extra
+-- (nunca se suma sobre lo ya sumado). Corre cada frame, asi que se retira en cuanto dejas de ir rapido.
+function GH.FovSoltar()
+	local z = GH.cz
+
+	if (z.fovOff or 0) > 0 and z.fovCam then z.fovCam.FieldOfView = z.fovBase end
+
+	z.fovOff, z.fovBase, z.fovCam = 0, nil, nil
+end
+
+function GH.FovPaso(dt)
+	local C, z = GH.CAZA, GH.cz
+	local cam = workspace.CurrentCamera
+
+	if not cam then return end
+	if z.fovCam and z.fovCam ~= cam then GH.FovSoltar() end
+
+	local meta = 0
+
+	if _isActive and humanoid and humanoid.Health > 0 and GH.CazaControl() and not EstaSuspendido() then
+		meta = C.FOV_EXTRA * math.clamp((z.speed - C.VEL_CRUCERO) / (C.VEL_MAX - C.VEL_CRUCERO), 0, 1)
+	end
+
+	local extra = z.fovOff or 0
+
+	if extra == 0 then
+		if meta <= 0 then return end
+
+		z.fovBase, z.fovCam = cam.FieldOfView, cam
+	end
+
+	local rapidez = meta > extra and C.FOV_RATE or C.FOV_RATE * 2 -- se va mas rapido de lo que entra
+
+	extra += (meta - extra) * (1 - math.exp(-rapidez * math.clamp(dt, 1 / 240, 0.1)))
+
+	if meta <= 0 and extra < 0.1 then extra = 0 end
+
+	z.fovOff = extra
+	cam.FieldOfView = z.fovBase + extra
+end
+
 function M.Start(Keys)
 	if Keys then
 		_keys = Keys
@@ -7355,6 +7380,8 @@ function M.Start(Keys)
 
 		FX.Render(dt)
 
+		GH.FovPaso(dt)
+
 		GH.ActualizarMira(dt)
 
 		if GH.slamPrev and not isSlamming then
@@ -7483,6 +7510,7 @@ function M.Stop()
 
 	table.clear(_conns)
 	LimpiarConexionesPersonaje()
+	GH.FovSoltar()
 
 	ENV.AFO_GRAVITYPARADOX_API = nil
 	GH.externo = false
@@ -7568,7 +7596,8 @@ end
 		DIST_GOLPE = 4.5,         -- con lock, W se detiene a esta distancia
 		ALCANCE_LOCK = 200,       -- maniobras y orientacion sobre el objetivo hasta esta distancia
 		ANCLA_FUERZA = 25,
-		ANCLA_SOLTAR = 8,
+		ANCLA_SOLTAR = 2,      -- si te separas mas que esto, el ancla se toma de nuevo
+		ANCLA_VEL_MAX = 20,    -- tope de la correccion: el ancla nunca puede lanzarte
 		GIRO = 45,
 		MANIOBRA_DUR = 0.18,
 		MANIOBRA_ENFRIAR = 0.35,
@@ -7730,7 +7759,11 @@ end
 			else
 				local pos = rootPart.Position
 
-				if tEntrada then
+				if V4D.Activo() then
+					-- con el clon 4D el cuerpo real vuelve cada frame a SU punto del cielo y lo que se "mueva" pasa al
+					-- clon: un ancla propia nunca se alcanza y el clon salia disparado sin tocar nada
+					ancla, tEntrada = nil, nil
+				elseif tEntrada then
 					tEntrada = nil
 					rootPart.AssemblyLinearVelocity = Vector3.zero
 				elseif not ancla or (ancla - pos).Magnitude > S.ANCLA_SOLTAR then
@@ -7738,6 +7771,7 @@ end
 				end
 
 				v = ancla and (ancla - pos) * S.ANCLA_FUERZA or Vector3.zero
+				if v.Magnitude > S.ANCLA_VEL_MAX then v = v.Unit * S.ANCLA_VEL_MAX end
 			end
 		end
 
@@ -7837,9 +7871,16 @@ pcall(function() RunService:UnbindFromRenderStep("AFO_Camara360") end)
 		return (a + math.pi) % (2 * math.pi) - math.pi
 	end
 
+	-- solo un lock a tu alcance quita la 360 (antes cualquier lock, aunque estuviera lejisimos)
+	local function lockCerca()
+		local t = rootPart and ObtenerObjetivoLock()
+
+		return t and (t.Position - rootPart.Position).Magnitude <= 200
+	end
+
 	local function permitida(cam)
 		return activa and cam and cam.CameraType == Enum.CameraType.Custom and rootPart and rootPart.Parent
-			and GH.CazaModo() and not V4D.Activo() and not ObtenerObjetivoLock()
+			and GH.CazaModo() and not lockCerca()
 	end
 
 	local function soltar()
@@ -7869,6 +7910,9 @@ pcall(function() RunService:UnbindFromRenderStep("AFO_Camara360") end)
 			soltar()
 			return
 		end
+
+		-- un valor no finito dejaba la 360 muerta para siempre: se vuelve a enganchar
+		if GH.camLibre and (yaw ~= yaw or pitch ~= pitch or roll ~= roll) then GH.camLibre = nil end
 
 		if not GH.camLibre then
 			local l = cam.CFrame.LookVector
@@ -7950,7 +7994,18 @@ pcall(function() RunService:UnbindFromRenderStep("AFO_Camara360") end)
 		if yaEstaba then return end
 
 		table.insert(_conns, UserInputService.InputBegan:Connect(function(input, procesado)
-			if not procesado and input.KeyCode == C.TECLA then activa = not activa end
+			if procesado or input.KeyCode ~= C.TECLA then return end
+
+			activa = not activa
+
+			-- aviso: una pulsacion de B sin querer la apagaba sin que se notara
+			pcall(function()
+				game:GetService("StarterGui"):SetCore("SendNotification", {
+					Title = "Gravity Paradox",
+					Text = activa and "Camara 360 activada (B)" or "Camara 360 desactivada (B)",
+					Duration = 2,
+				})
+			end)
 		end))
 
 		RunService:BindToRenderStep("AFO_Mirada360Antes", Enum.RenderPriority.Camera.Value - 1, antes)
