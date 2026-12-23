@@ -2680,7 +2680,10 @@ do
 		})
 	end
 
+	local loteP, loteC = {}, {}
+
 	function E.RenderAnillos(dt)
+		local n = 0
 		for idx = #E.anillosElec, 1, -1 do
 			local a = E.anillosElec[idx]
 
@@ -2714,7 +2717,8 @@ do
 					local s = a.o.segs[i]
 
 					s.Size = Vector3.new(grosor, grosor, (p2 - p1).Magnitude + grosor * 0.3)
-					s.CFrame = CFrame.lookAt((p1 + p2) / 2, p2)
+					n += 1
+					loteP[n], loteC[n] = s, CFrame.lookAt((p1 + p2) / 2, p2)
 					s.Transparency = transp
 				end
 
@@ -2731,10 +2735,19 @@ do
 					local l = a.o.lineas[j]
 
 					l.Size = Vector3.new(grosor * 0.45, grosor * 0.45, largo)
-					l.CFrame = CFrame.lookAt((p1 + p2) / 2, p2)
+					n += 1
+					loteP[n], loteC[n] = l, CFrame.lookAt((p1 + p2) / 2, p2)
 					l.Transparency = transpL
 				end
 			end
+		end
+
+		for i = #loteP, n + 1, -1 do
+			loteP[i], loteC[i] = nil, nil
+		end
+
+		if n > 0 then
+			workspace:BulkMoveTo(loteP, loteC, Enum.BulkMoveMode.FireCFrameChanged)
 		end
 	end
 
@@ -7883,7 +7896,7 @@ end)()
 	local CARMESI = Color3.fromRGB(255, 45, 40)
 	local SANGRE = Color3.fromRGB(150, 20, 15)
 
-	local gui, raiz, grupo, disco, corona, aguja, texto, brillo, bordeGrad, tween
+	local gui, raiz, grupo, disco, corona, aguja, texto, brillo, bordeGrad
 	local segmentos, marcas, espinas, rayo = {}, {}, {}, {}
 	local visible, invertido = false, false
 	local barra, proximaBusqueda, espera = nil, 0, 1
@@ -7891,6 +7904,73 @@ end)()
 	local anguloAguja, acumulado, reloj, proximoLugar = 0, 0, 0, 0
 	local proximoRayo, finRayo = 0, nil
 	local ultMirada, ultArriba, ultH, ultV
+
+	-- Fundido sin CanvasGroup: se guarda la transparencia base de cada pieza y solo se
+	-- reescriben mientras dura el fundido
+	local piezas, indice = {}, {}
+	local alfaGrupo, progreso = 0, 0
+
+	local function anotar(o, prop)
+		local e = { o = o, prop = prop, base = o[prop] }
+
+		if e.base >= 1 then return end
+
+		piezas[#piezas + 1] = e
+		indice[o] = indice[o] or {}
+		indice[o][prop] = e
+	end
+
+	local function fijar(o, prop, base)
+		local porProp = indice[o]
+		local e = porProp and porProp[prop]
+
+		if e then e.base = base end
+
+		o[prop] = 1 - (1 - base) * alfaGrupo
+	end
+
+	local function aplicarAlfa(a)
+		alfaGrupo = a
+
+		for i = 1, #piezas do
+			local e = piezas[i]
+			e.o[e.prop] = 1 - (1 - e.base) * a
+		end
+	end
+
+	local function registrarPiezas()
+		piezas, indice = {}, {}
+
+		for _, o in ipairs(grupo:GetDescendants()) do
+			if o:IsA("TextLabel") then
+				anotar(o, "TextTransparency")
+				anotar(o, "TextStrokeTransparency")
+			elseif o:IsA("Frame") then
+				anotar(o, "BackgroundTransparency")
+			elseif o:IsA("UIStroke") then
+				anotar(o, "Transparency")
+			end
+		end
+
+		progreso = 0
+		aplicarAlfa(0)
+	end
+
+	local function pasoFundido(dt)
+		local meta = visible and 1 or 0
+
+		if progreso == meta then return end
+
+		if visible then
+			progreso = math.min(1, progreso + dt / H.FADE_IN)
+		else
+			progreso = math.max(0, progreso - dt / H.FADE_OUT)
+		end
+
+		aplicarAlfa((1 - H.TRANSPARENCIA) * math.sin(progreso * math.pi / 2))
+
+		if progreso == 0 then grupo.Visible = false end
+	end
 
 	local function nuevo(clase, props, padre)
 		local o = Instance.new(clase)
@@ -7980,11 +8060,10 @@ end)()
 
 		gui = nuevo("ScreenGui", { Name = "AFO_BrujulaGui", ResetOnSpawn = false, DisplayOrder = 40 }, pg)
 		raiz = nuevo("Frame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1 }, gui)
-		grupo = nuevo("CanvasGroup", {
+		grupo = nuevo("Frame", {
 			AnchorPoint = Vector2.new(0.5, 1),
 			Size = UDim2.fromOffset(H.TAM + 40, H.TAM + PAD * 2 + 14),
 			BackgroundTransparency = 1,
-			GroupTransparency = 1,
 			Visible = false,
 		}, raiz)
 
@@ -8061,6 +8140,8 @@ end)()
 		texto.Position = UDim2.new(0.5, 0, 1, -7)
 		texto.Size = UDim2.new(1, 0, 0, 13)
 
+		registrarPiezas()
+
 		return true
 	end
 
@@ -8069,24 +8150,10 @@ end)()
 
 		visible = v
 
-		if tween then tween:Cancel() end
-
 		if v then
 			grupo.Visible = true
 			proximoLugar, ultMirada, proximaBusqueda, espera = 0, nil, 0, 1
 		end
-
-		tween = TweenService:Create(grupo,
-			TweenInfo.new(v and H.FADE_IN or H.FADE_OUT, Enum.EasingStyle.Sine, Enum.EasingDirection.Out),
-			{ GroupTransparency = v and H.TRANSPARENCIA or 1 })
-
-		tween.Completed:Once(function(estado)
-			if estado == Enum.PlaybackState.Completed and not visible and grupo then
-				grupo.Visible = false
-			end
-		end)
-
-		tween:Play()
 	end
 
 	local function enPantalla(o)
@@ -8143,13 +8210,19 @@ end)()
 		for _, s in ipairs(segmentos) do
 			local a, b = cf:VectorToObjectSpace(s.a), cf:VectorToObjectSpace(s.b)
 
-			tramo(s.f, C + a.X * R, C - a.Y * R, C + b.X * R, C - b.Y * R, s.grosor)
+			local x1, y1, x2, y2 = C + a.X * R, C - a.Y * R, C + b.X * R, C - b.Y * R
+
+			if not s.x1 or math.abs(x1 - s.x1) > 0.25 or math.abs(y1 - s.y1) > 0.25
+				or math.abs(x2 - s.x2) > 0.25 or math.abs(y2 - s.y2) > 0.25 then
+				s.x1, s.y1, s.x2, s.y2 = x1, y1, x2, y2
+				tramo(s.f, x1, y1, x2, y2, s.grosor)
+			end
 
 			local trans = a.Z + b.Z > 0 and 0.82 or s.alfa
 
 			if trans ~= s.trans then
 				s.trans = trans
-				s.f.BackgroundTransparency = trans
+				fijar(s.f, "BackgroundTransparency", trans)
 			end
 		end
 
@@ -8163,10 +8236,10 @@ end)()
 				m.detras = detras
 
 				if m.texto then
-					m.o.TextTransparency = detras and 0.7 or 0
-					m.o.TextStrokeTransparency = detras and 0.8 or 0.2
+					fijar(m.o, "TextTransparency", detras and 0.7 or 0)
+					fijar(m.o, "TextStrokeTransparency", detras and 0.8 or 0.2)
 				else
-					m.o.BackgroundTransparency = detras and 0.7 or 0
+					fijar(m.o, "BackgroundTransparency", detras and 0.7 or 0)
 				end
 			end
 		end
@@ -8258,6 +8331,7 @@ end)()
 		end
 
 		mostrar(volando)
+		pasoFundido(dt)
 
 		if not grupo.Visible or not cam then return end
 
@@ -8308,11 +8382,9 @@ end)()
 	M.Stop = function()
 		pcall(RunService.UnbindFromRenderStep, RunService, PASO)
 
-		if tween then tween:Cancel() end
-
 		if gui then gui:Destroy() end
 
-		gui, raiz, grupo, tween, barra = nil, nil, nil, nil, nil
+		gui, raiz, grupo, barra = nil, nil, nil, nil
 		visible = false
 
 		stopBase()
