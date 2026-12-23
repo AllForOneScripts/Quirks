@@ -7655,9 +7655,6 @@ end
 		ZONA_MUERTA_PITCH = 28,   -- grados: mirar arriba/abajo menos que esto NO te mueve en vertical
 		DIST_GOLPE = 4.5,         -- con lock, W se detiene a esta distancia
 		ALCANCE_LOCK = 200,       -- maniobras y orientacion sobre el objetivo hasta esta distancia
-		ANCLA_FUERZA = 25,
-		ANCLA_SOLTAR = 2,      -- si te separas mas que esto, el ancla se toma de nuevo
-		ANCLA_VEL_MAX = 20,    -- tope de la correccion: el ancla nunca puede lanzarte
 		GIRO = 45,
 		MANIOBRA_DUR = 0.18,
 		MANIOBRA_ENFRIAR = 0.35,
@@ -7665,7 +7662,7 @@ end
 	}
 
 	local Y = Vector3.yAxis
-	local ancla, tEntrada, ult = nil, nil, 0
+	local tEntrada, ult = nil, 0
 	local maniobra, listo = nil, 0
 	local toques = {}
 	local yaw, pitch, roll = nil, 0, 0
@@ -7768,7 +7765,7 @@ end
 		local dt = math.clamp(ahora - ult, 1 / 240, 1 / 30)
 
 		if ahora - ult > 0.1 then -- veniamos de un dash, agarre, etc.
-			ancla, tEntrada = nil, nil
+			tEntrada = nil
 			if maniobra and ahora - maniobra.t0 > S.MANIOBRA_DUR then maniobra = nil end
 		end
 
@@ -7781,7 +7778,7 @@ end
 		if maniobra then
 			local s = math.clamp((ahora - maniobra.t0) / S.MANIOBRA_DUR, 0, 1)
 
-			ancla, tEntrada = nil, nil
+			tEntrada = nil
 			maniobra.extra = (maniobra.extra or Vector3.zero) + teclasDir() * (S.VEL_COMBATE * 0.6 * dt)
 			v = (maniobra.ruta(s) + maniobra.extra - rootPart.Position) / dt
 			if v.Magnitude > 1200 then v = v.Unit * 1200 end
@@ -7801,7 +7798,6 @@ end
 			local megaUp = GH.megaUp.activo and tecla("Space")
 
 			if megaUp or dir.Magnitude > 0.01 then
-				ancla = nil
 				tEntrada = tEntrada or ahora
 
 				local k = math.clamp((ahora - tEntrada) / S.ARRANQUE, 0, 1)
@@ -7817,21 +7813,13 @@ end
 					if t and frente > 0 then v = v.Unit * math.min(rap, (dist - S.DIST_GOLPE) / dt * 0.5 + 20) end
 				end
 			else
-				local pos = rootPart.Position
-
-				if V4D.Activo() then
-					-- con el clon 4D el cuerpo real vuelve cada frame a SU punto del cielo y lo que se "mueva" pasa al
-					-- clon: un ancla propia nunca se alcanza y el clon salia disparado sin tocar nada
-					ancla, tEntrada = nil, nil
-				elseif tEntrada then
+				-- sin teclas: velocidad cero y nada mas. No se guarda ningun punto, asi nada puede "devolverte" a el
+				if tEntrada then
 					tEntrada = nil
 					rootPart.AssemblyLinearVelocity = Vector3.zero
-				elseif not ancla or (ancla - pos).Magnitude > S.ANCLA_SOLTAR then
-					ancla = pos
 				end
 
-				v = ancla and (ancla - pos) * S.ANCLA_FUERZA or Vector3.zero
-				if v.Magnitude > S.ANCLA_VEL_MAX then v = v.Unit * S.ANCLA_VEL_MAX end
+				v = Vector3.zero
 			end
 		end
 
@@ -7899,7 +7887,7 @@ end
 	local apagarBase = GH.CazaApagar
 
 	GH.CazaApagar = function()
-		maniobra, ancla, tEntrada, yaw = nil, nil, nil, nil
+		maniobra, tEntrada, yaw = nil, nil, nil
 		pitch, roll = 0, 0
 		apagarBase()
 	end
