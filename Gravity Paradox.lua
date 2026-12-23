@@ -7004,11 +7004,48 @@ function GH.Enderezar()
 	rootPart.AssemblyAngularVelocity = Vector3.zero
 end
 
+function GH.PasoFrenoAire()
+	local freno = GH.freno
+
+	if not freno then return end
+
+	if not CuerpoLibre() or EstaSuspendido() or V4D.Activo() or lastDamageTime > freno.t0
+		or tick() - freno.t0 > 15
+		or (humanoid.FloorMaterial ~= Enum.Material.Air and tick() - freno.t0 > 0.15)
+		or GH.EstaEnElSuelo() then
+		GH.freno = nil
+
+		return
+	end
+
+	local v = rootPart.AssemblyLinearVelocity
+
+	if not EsFinito(v) then return end
+
+	local plana = Vector3.new(v.X, 0, v.Z).Magnitude
+
+	if freno.ult and plana - freno.ult > 60 then
+		GH.freno = nil
+
+		return
+	end
+
+	if humanoid.MoveDirection.Magnitude > 0.05 then
+		freno.ult = plana
+
+		return
+	end
+
+	rootPart.AssemblyLinearVelocity = Vector3.new(0, v.Y, 0)
+	freno.ult = 0
+end
+
 function GH.PasoSalida()
 	local volando = isFloating or isSlamming
 
 	if volando then
 		GH.volaba, GH.salida = true, nil
+		GH.freno = nil
 
 		return
 	end
@@ -7016,7 +7053,10 @@ function GH.PasoSalida()
 	if GH.volaba then
 		GH.volaba, GH.salida = false, tick()
 		GH.Enderezar()
+		GH.freno = { t0 = tick() }
 	end
+
+	GH.PasoFrenoAire()
 
 	if not GH.salida or tick() - GH.salida < 0.8 then return end
 
@@ -7327,9 +7367,11 @@ function M.Stop()
 	isHoldingSpace = false
 	GH.holdTimer = 0
 	GH.tSuelo = 0
+	local veniaVolando = isFloating or isSlamming or GH.freno ~= nil
+
 	if isFloating or isSlamming or GH.salida then GH.Enderezar() end
 
-	GH.volaba, GH.salida = false, nil
+	GH.volaba, GH.salida, GH.freno = false, nil, nil
 
 	isFloating = false
 	isSlamming = false
@@ -7339,9 +7381,9 @@ function M.Stop()
 		local velActual = rootPart.AssemblyLinearVelocity
 
 		rootPart.AssemblyLinearVelocity = Vector3.new(
-			velActual.X,
+			veniaVolando and 0 or velActual.X,
 			math.min(velActual.Y, 0),
-			velActual.Z
+			veniaVolando and 0 or velActual.Z
 		)
 	end
 end
@@ -7362,20 +7404,13 @@ end
 	table.insert(estadosVuelo, Enum.HumanoidStateType.FallingDown)
 
 	local integridadBase = GH.Integridad
-	local ultimoMotivo
-
 	GH.Integridad = function()
 		if humanoid and humanoid:GetState() == Enum.HumanoidStateType.FallingDown then
 			humanoid:SetStateEnabled(Enum.HumanoidStateType.FallingDown, false)
 			humanoid:ChangeState(Enum.HumanoidStateType.Freefall)
 		end
 
-		local motivo = integridadBase()
-
-		if motivo and motivo ~= ultimoMotivo then warn("[GravityParadox] vuelo cedido: " .. motivo) end
-		ultimoMotivo = motivo
-
-		return motivo
+		return integridadBase()
 	end
 
 	local S = {
@@ -7776,6 +7811,340 @@ pcall(function() RunService:UnbindFromRenderStep("AFO_Camara360") end)
 		pcall(RunService.UnbindFromRenderStep, RunService, "AFO_Mirada360Antes")
 		pcall(RunService.UnbindFromRenderStep, RunService, "AFO_Mirada360Despues")
 		soltar()
+		stopBase()
+	end
+end)()
+
+;(function()
+	local H = {
+		TAM = 76,
+		SEPARACION = 8,
+		MARGEN_RESPALDO = 150,
+		TRANSPARENCIA = 0.15,
+		FADE_IN = 0.18,
+		FADE_OUT = 0.15,
+		TEXTOS_BARRA = { "sobremarcha", "overdrive" },
+	}
+
+	local PASO = "AFO_BrujulaEsfera"
+	local Y = Vector3.yAxis
+	local R = H.TAM / 2 - 7
+	local BLANCO = Color3.new(1, 1, 1)
+	local CIELO = Color3.fromRGB(90, 180, 255)
+	local SUELO = Color3.fromRGB(255, 160, 70)
+
+	local gui, raiz, grupo, aguja, texto, tween
+	local segmentos, marcas = {}, {}
+	local visible = false
+	local barra, proximaBusqueda = nil, 0
+	local frente = Vector3.new(0, 0, -1)
+	local anguloAguja = 0
+
+	local function nuevo(clase, props, padre)
+		local o = Instance.new(clase)
+
+		for k, v in pairs(props) do o[k] = v end
+
+		o.Parent = padre
+
+		return o
+	end
+
+	local function redondear(o)
+		nuevo("UICorner", { CornerRadius = UDim.new(1, 0) }, o)
+	end
+
+	local function punto(padre, tam, color, z)
+		local f = nuevo("Frame", {
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Size = UDim2.fromOffset(tam, tam),
+			BackgroundColor3 = color,
+			BorderSizePixel = 0,
+			ZIndex = z,
+		}, padre)
+
+		redondear(f)
+
+		return f
+	end
+
+	local function etiqueta(padre, txt, tam, color, z)
+		return nuevo("TextLabel", {
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Size = UDim2.fromOffset(tam + 4, tam + 2),
+			BackgroundTransparency = 1,
+			Font = Enum.Font.GothamBold,
+			Text = txt,
+			TextSize = tam,
+			TextColor3 = color,
+			TextStrokeTransparency = 0.5,
+			ZIndex = z,
+		}, padre)
+	end
+
+	local function circulo(fn, pasos, color, grosor, alfa)
+		for i = 0, pasos - 1 do
+			local f = nuevo("Frame", {
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				BackgroundColor3 = color,
+				BorderSizePixel = 0,
+				ZIndex = 2,
+			}, segmentos.padre)
+
+			table.insert(segmentos, {
+				f = f,
+				a = fn(i / pasos * math.pi * 2),
+				b = fn((i + 1) / pasos * math.pi * 2),
+				grosor = grosor,
+				alfa = alfa,
+			})
+		end
+	end
+
+	local function construir()
+		local pg = player:FindFirstChildOfClass("PlayerGui")
+
+		if not pg then return false end
+
+		local previa = pg:FindFirstChild("AFO_BrujulaGui")
+
+		if previa then previa:Destroy() end
+
+		gui = nuevo("ScreenGui", { Name = "AFO_BrujulaGui", ResetOnSpawn = false, DisplayOrder = 40 }, pg)
+		raiz = nuevo("Frame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1 }, gui)
+		grupo = nuevo("CanvasGroup", {
+			AnchorPoint = Vector2.new(0.5, 1),
+			Size = UDim2.fromOffset(H.TAM + 36, H.TAM + 16),
+			BackgroundTransparency = 1,
+			GroupTransparency = 1,
+			Visible = false,
+		}, raiz)
+
+		local disco = nuevo("Frame", {
+			AnchorPoint = Vector2.new(0.5, 0),
+			Position = UDim2.fromScale(0.5, 0),
+			Size = UDim2.fromOffset(H.TAM, H.TAM),
+			BackgroundColor3 = Color3.fromRGB(10, 14, 22),
+			BackgroundTransparency = 0.6,
+			BorderSizePixel = 0,
+		}, grupo)
+
+		redondear(disco)
+		nuevo("UIStroke", { Color = BLANCO, Transparency = 0.7, Thickness = 1 }, disco)
+
+		segmentos, marcas = { padre = disco }, {}
+
+		circulo(function(a) return Vector3.new(math.sin(a), 0, -math.cos(a)) end, 36, BLANCO, 2, 0.1)
+		circulo(function(a) return Vector3.new(0, math.sin(a), -math.cos(a)) end, 28, BLANCO, 1, 0.55)
+		circulo(function(a) return Vector3.new(math.cos(a), math.sin(a), 0) end, 28, BLANCO, 1, 0.55)
+
+		for _, m in ipairs({
+			{ "N", Vector3.new(0, 0, -1), Color3.fromRGB(255, 90, 90) },
+			{ "E", Vector3.new(1, 0, 0), BLANCO },
+			{ "S", Vector3.new(0, 0, 1), BLANCO },
+			{ "O", Vector3.new(-1, 0, 0), BLANCO },
+		}) do
+			table.insert(marcas, { o = etiqueta(disco, m[1], 9, m[3], 4), dir = m[2], texto = true })
+		end
+
+		table.insert(marcas, { o = punto(disco, 7, CIELO, 3), dir = Y })
+		table.insert(marcas, { o = punto(disco, 7, SUELO, 3), dir = -Y })
+
+		local mira = punto(disco, 6, BLANCO, 5)
+		mira.Position = UDim2.fromScale(0.5, 0.5)
+		mira.BackgroundTransparency = 1
+		nuevo("UIStroke", { Color = Color3.fromRGB(255, 214, 20), Thickness = 1.5 }, mira)
+
+		aguja = nuevo("Frame", {
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromScale(0.5, 0.5),
+			Size = UDim2.fromScale(1, 1),
+			BackgroundTransparency = 1,
+			ZIndex = 6,
+		}, disco)
+
+		local flecha = etiqueta(aguja, "▲", 11, CIELO, 6)
+		flecha.Position = UDim2.new(0.5, 0, 0, 3)
+
+		texto = etiqueta(grupo, "", 11, BLANCO, 2)
+		texto.Position = UDim2.new(0.5, 0, 1, -7)
+		texto.Size = UDim2.new(1, 0, 0, 13)
+
+		return true
+	end
+
+	local function mostrar(v)
+		if v == visible or not grupo then return end
+
+		visible = v
+
+		if tween then tween:Cancel() end
+
+		if v then grupo.Visible = true end
+
+		tween = TweenService:Create(grupo,
+			TweenInfo.new(v and H.FADE_IN or H.FADE_OUT, Enum.EasingStyle.Sine, Enum.EasingDirection.Out),
+			{ GroupTransparency = v and H.TRANSPARENCIA or 1 })
+
+		tween.Completed:Once(function(estado)
+			if estado == Enum.PlaybackState.Completed and not visible and grupo then
+				grupo.Visible = false
+			end
+		end)
+
+		tween:Play()
+	end
+
+	local function enPantalla(o)
+		while o and o:IsA("GuiObject") do
+			if not o.Visible then return false end
+
+			o = o.Parent
+		end
+
+		return o ~= nil and (not o:IsA("ScreenGui") or o.Enabled)
+	end
+
+	local function buscarBarra()
+		local pg = gui.Parent
+
+		if not pg then return nil end
+
+		for _, o in ipairs(pg:GetDescendants()) do
+			if o:IsA("TextLabel") and not o:IsDescendantOf(gui) then
+				local t = string.lower(o.ContentText)
+
+				for _, clave in ipairs(H.TEXTOS_BARRA) do
+					if string.find(t, clave, 1, true) and enPantalla(o)
+						and o.AbsolutePosition.Y > raiz.AbsoluteSize.Y * 0.6 then
+						return o
+					end
+				end
+			end
+		end
+
+		return nil
+	end
+
+	local function colocar()
+		if not (barra and barra.Parent and enPantalla(barra)) then
+			barra = nil
+
+			if os.clock() >= proximaBusqueda then
+				proximaBusqueda = os.clock() + 1
+				barra = buscarBarra()
+			end
+		end
+
+		if barra then
+			local p = barra.AbsolutePosition - raiz.AbsolutePosition
+			local s = barra.AbsoluteSize
+			local arriba = math.min(p.Y, p.Y + s.Y / 2 - barra.TextBounds.Y / 2)
+
+			grupo.Position = UDim2.fromOffset(p.X + s.X / 2, arriba - H.SEPARACION)
+		else
+			grupo.Position = UDim2.new(0.5, 0, 1, -H.MARGEN_RESPALDO)
+		end
+	end
+
+	local function dibujar(cf, dt)
+		local c = H.TAM / 2
+
+		for _, s in ipairs(segmentos) do
+			local a, b = cf:VectorToObjectSpace(s.a), cf:VectorToObjectSpace(s.b)
+			local dx, dy = (b.X - a.X) * R, (a.Y - b.Y) * R
+			local detras = a.Z + b.Z > 0
+
+			s.f.Position = UDim2.fromOffset(c + (a.X + b.X) / 2 * R, c - (a.Y + b.Y) / 2 * R)
+			s.f.Size = UDim2.fromOffset(math.sqrt(dx * dx + dy * dy) + 1, s.grosor)
+			s.f.Rotation = math.deg(math.atan2(dy, dx))
+			s.f.BackgroundTransparency = detras and 0.85 or s.alfa
+		end
+
+		for _, m in ipairs(marcas) do
+			local v = cf:VectorToObjectSpace(m.dir)
+			local t = v.Z > 0.05 and 0.75 or 0
+
+			m.o.Position = UDim2.fromOffset(c + v.X * R, c - v.Y * R)
+
+			if m.texto then
+				m.o.TextTransparency = t
+				m.o.TextStrokeTransparency = math.max(t, 0.5)
+			else
+				m.o.BackgroundTransparency = t
+			end
+		end
+
+		local arriba = cf:VectorToObjectSpace(Y)
+
+		if arriba.X * arriba.X + arriba.Y * arriba.Y > 0.01 then
+			local meta = math.deg(math.atan2(arriba.X, arriba.Y))
+			local dif = (meta - anguloAguja + 180) % 360 - 180
+
+			anguloAguja += dif * (1 - math.exp(-25 * dt))
+		end
+
+		aguja.Rotation = anguloAguja
+
+		local derecha = cf.RightVector
+		local plano = Vector3.new(derecha.X, 0, derecha.Z)
+
+		if plano.Magnitude > 0.15 then
+			frente = Y:Cross(plano.Unit)
+		end
+
+		local mirada = cf.LookVector
+		local horizontal = math.floor(math.deg(math.atan2(frente.X, -frente.Z)) + 0.5) % 360
+		local vertical = math.floor(math.deg(math.atan2(mirada.Y, mirada:Dot(frente))) + 0.5)
+
+		texto.Text = string.format("↔ %d°   ↕ %+d°", horizontal, vertical)
+		texto.TextColor3 = cf.UpVector.Y < -0.05 and SUELO or BLANCO
+	end
+
+	local function paso(dt)
+		local cam = workspace.CurrentCamera
+		local volando = _isActive and isFloating and not isSlamming and cam ~= nil
+			and humanoid ~= nil and humanoid.Health > 0
+
+		if volando and not (gui and gui.Parent) then
+			visible, barra, proximaBusqueda = false, nil, 0
+
+			if not construir() then return end
+		end
+
+		if not (gui and gui.Parent) then return end
+
+		mostrar(volando)
+
+		if not grupo.Visible or not cam then return end
+
+		colocar()
+		dibujar(cam.CFrame, dt)
+	end
+
+	local startBase, stopBase = M.Start, M.Stop
+
+	M.Start = function(Keys)
+		local yaEstaba = _isActive
+
+		startBase(Keys)
+
+		if yaEstaba then return end
+
+		pcall(RunService.UnbindFromRenderStep, RunService, PASO)
+		RunService:BindToRenderStep(PASO, Enum.RenderPriority.Camera.Value + 2, paso)
+	end
+
+	M.Stop = function()
+		pcall(RunService.UnbindFromRenderStep, RunService, PASO)
+
+		if tween then tween:Cancel() end
+
+		if gui then gui:Destroy() end
+
+		gui, raiz, grupo, tween, barra = nil, nil, nil, nil, nil
+		visible = false
+
 		stopBase()
 	end
 end)()
