@@ -7230,6 +7230,60 @@ function GH.FovPaso(dt)
 	cam.FieldOfView = z.fovBase + extra
 end
 
+-- SALIDA DEL VUELO: el cuerpo tiene que quedar como antes de volar. Solo actua cuando ya NO vuelas.
+local function CuerpoLibre()
+	return humanoid and humanoid.Parent and humanoid.Health > 0 and rootPart and rootPart.Parent
+		and not (rootPart.Anchored or humanoid.PlatformStand or humanoid.Sit or GH.externo)
+end
+
+-- El vuelo dejaba la raiz inclinada/alabeada (y girando): al pisar, el Humanoid se enderezaba a trompicones
+-- y resbalabas de lado. Se conserva el giro, se quita la inclinacion y el giro residual.
+function GH.Enderezar()
+	if not CuerpoLibre() then return end
+
+	local cf = rootPart.CFrame
+	local plano = Vector3.new(cf.LookVector.X, 0, cf.LookVector.Z)
+
+	if cf.UpVector.Y < 0.999 and plano.Magnitude > 0.05 then
+		rootPart.CFrame = CFrame.lookAt(cf.Position, cf.Position + plano.Unit)
+	end
+
+	rootPart.AssemblyAngularVelocity = Vector3.zero
+end
+
+function GH.PasoSalida()
+	local volando = isFloating or isSlamming
+
+	if volando then
+		GH.volaba, GH.salida = true, nil
+
+		return
+	end
+
+	if GH.volaba then
+		GH.volaba, GH.salida = false, tick()
+		GH.Enderezar()
+	end
+
+	-- un instante despues (cuando termino el fundido de la pose) se comprueba que nada quedo cambiado
+	if not GH.salida or tick() - GH.salida < 0.8 then return end
+
+	GH.salida = nil
+
+	if not CuerpoLibre() then return end
+
+	GH.GiroApagar()
+
+	-- RootJoint en su sitio (desplazado mueve el centro de masa), salvo que otro script lo este usando
+	local guardado = ENV.AFO_GP_C0_ORIGINAL
+	local ghost = character and character:FindFirstChild("DodgeAnim_Ghost")
+
+	if guardado and guardado.joint and guardado.joint.Parent == rootPart
+		and not (ghost and ghost.Value) and rawget(ENV, "AFO_FLYSTATE") ~= true then
+		guardado.joint.C0 = guardado.c0
+	end
+end
+
 function M.Start(Keys)
 	if Keys then
 		_keys = Keys
@@ -7382,6 +7436,8 @@ function M.Start(Keys)
 
 		GH.FovPaso(dt)
 
+		GH.PasoSalida()
+
 		GH.ActualizarMira(dt)
 
 		if GH.slamPrev and not isSlamming then
@@ -7531,6 +7587,10 @@ function M.Stop()
 	isHoldingSpace = false
 	GH.holdTimer = 0
 	GH.tSuelo = 0
+	if isFloating or isSlamming or GH.salida then GH.Enderezar() end
+
+	GH.volaba, GH.salida = false, nil
+
 	isFloating = false
 	isSlamming = false
 	estabaSuspendido = false
