@@ -6602,6 +6602,9 @@ local function ActivarAntigravedad(estilo)
 	GH.tSuelo = 0
 	FX.Cancelar()
 
+	-- diagnóstico: punto donde se activó el vuelo
+	GH.diag = { pos = rootPart.Position, t = tick() }
+
 	if estilo == "fly" then
 		GH.despegado = not GH.EstaEnElSuelo()
 		ascenso.dur = 0
@@ -6961,6 +6964,15 @@ function GH.Guardian(dt)
 
 			if (pos - g.ultPos).Magnitude > GH.UMBRAL_TELEPORTE + rap * math.clamp(dt, 1 / 60, 0.1) * 4 then
 				GH.ResetSuavizados()
+
+				-- diagnóstico: solo avisa, no mueve nada
+				local d = GH.diag
+
+				if d then
+					warn(string.format("[GP] salto de %.0f studs, quedó a %.0f del punto de activación (%.1f s antes). volando=%s dash=%s mega=%s 4D=%s",
+						(pos - g.ultPos).Magnitude, (pos - d.pos).Magnitude, tick() - d.t,
+						tostring(isFloating), tostring(tick() < dash.fin), tostring(mega.activo), tostring(V4D.Activo())))
+				end
 			end
 		end
 
