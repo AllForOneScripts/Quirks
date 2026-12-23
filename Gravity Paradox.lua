@@ -717,6 +717,8 @@ local AJUSTES = {
 			end },
 	{ id = "AGARRE_SOLTAR_RETROCEDER", nombre = "Soltar agarre al retroceder", tipo = "bool",
 			get = function() return AGARRE_SOLTAR_RETROCEDER end, set = function(v) AGARRE_SOLTAR_RETROCEDER = v end },
+	{ id = "PEGADO_DISTANCIA", nombre = "Dash adelante: engancharte si el objetivo está a menos de (studs, 0 = apagado)", tipo = "number", min = 0, max = 60,
+			get = function() return GH.PEGADO_DISTANCIA end, set = function(v) GH.PEGADO_DISTANCIA = v end },
 	{ id = "AGARRE_ACTIVO", nombre = "Agarre al objetivo tras el impulso", tipo = "bool",
 			get = function() return AGARRE_ACTIVO end, set = function(v) AGARRE_ACTIVO = v end },
 	{ id = "AGARRE_DISTANCIA", nombre = "Distancia 'cerca' del agarre (studs)", tipo = "number", min = 2, max = 80,
@@ -882,6 +884,7 @@ local function DestruirFuerzas()
 	if fuerzaVel then fuerzaVel:Destroy() end
 	if fuerzaAttach then fuerzaAttach:Destroy() end
 	antiGravedad, fuerzaVel, fuerzaAttach = nil, nil, nil
+	GH.comUlt, GH.comT = nil, nil
 end
 
 local function CrearFuerzas()
@@ -940,8 +943,10 @@ local function BloquearEstadosSuelo()
 end
 
 local function RestaurarEstadosSuelo()
-	if humanoid then
-		for st, v in pairs(estadosPrevios) do
+	if humanoid and next(estadosPrevios) then
+		local base = GH.base and GH.base.hum == humanoid and GH.base.estados
+
+		for st, v in pairs(base or estadosPrevios) do
 			pcall(humanoid.SetStateEnabled, humanoid, st, v)
 		end
 	end
@@ -967,7 +972,54 @@ local function ApagarFuerzas()
 	end
 end
 
+-- Foto del personaje ANTES del primer vuelo: solo lo que este script modifica.
+-- Se guarda en ENV para que sobreviva si vuelves a ejecutar el script.
+function GH.Recordar()
+	if not (character and humanoid) then return end
+
+	local b = ENV.AFO_GP_BASE
+
+	if b and b.char == character and b.hum == humanoid then
+		GH.base = b
+
+		return
+	end
+
+	b = {
+		char = character,
+		hum = humanoid,
+		estados = {},
+		-- con shift lock AutoRotate está apagado por la cámara, no es su valor real
+		autoRotate = humanoid.AutoRotate or UserInputService.MouseBehavior == Enum.MouseBehavior.LockCenter,
+	}
+
+	for _, st in ipairs(estadosVuelo) do
+		local ok, v = pcall(humanoid.GetStateEnabled, humanoid, st)
+
+		if ok then b.estados[st] = v end
+	end
+
+	local animate = character:FindFirstChild("Animate")
+
+	if animate then
+		b.animate, b.animateOff = animate, animate.Disabled
+	end
+
+	local c0 = ENV.AFO_GP_C0_ORIGINAL
+
+	if c0 and c0.joint and c0.joint:IsDescendantOf(character) then
+		b.joint, b.c0 = c0.joint, c0.c0
+	end
+
+	ENV.AFO_GP_BASE = b
+	GH.base = b
+end
+
 local function EncenderFuerzas()
+	GH.Recordar()
+
+	if not (fuerzaVel and antiGravedad) then CrearFuerzas() end
+
 	GH.fc = {}
 	BloquearEstadosSuelo()
 	if not fuerzaVel or not antiGravedad then return end
@@ -3263,6 +3315,10 @@ do
 		E.subida.activo = false
 	end
 
+	function FX.LimpiarViento()
+		E.LimpiarViento()
+	end
+
 	function FX.Iniciar()
 		Preparar()
 	end
@@ -5467,6 +5523,8 @@ local function AterrizajeEpico(char, altura, conAnimacion, velocidad)
 
 	if not conAnimacion or not anim then return end
 
+	GH.finAterrizaje = tick() + 2.2
+
 	local scriptAnimate = char:FindFirstChild("Animate")
 
 	if scriptAnimate then
@@ -5952,12 +6010,8 @@ local function RevisarAgarre(dt)
 
 	if not troot then return false end
 
-	local vel = rootPart.AssemblyLinearVelocity
-	local rapidez = vel.Magnitude
-
-	if rapidez < 1 then return false end
-
-	local dirV = vel / rapidez
+	local rapidez = VelocidadImpulso((tick() - dash.t0) / math.max(dash.dur, 0.05))
+	local dirV = dash.dir
 	local hacia = troot.Position - rootPart.Position
 	local dist = hacia.Magnitude
 	local pasoCuadro = rapidez * math.max(dt, 1 / 60)
@@ -5975,6 +6029,42 @@ local function RevisarAgarre(dt)
 	IniciarAgarre(troot)
 
 	return true
+end
+
+GH.PEGADO_DISTANCIA = 18
+
+-- Objetivo al que ya estás pegado: el del Lock o, sin Lock, el jugador más cercano que tengas delante
+function GH.ObjetivoPegado(dir)
+	local function sirve(r)
+		if not r then return nil end
+
+		local d = r.Position - rootPart.Position
+		local dist = d.Magnitude
+
+		if dist > GH.PEGADO_DISTANCIA or PosicionEnVacio(r.Position) then return nil end
+		if dist > 6 and dir:Dot(d / dist) < 0.3 then return nil end
+
+		return dist
+	end
+
+	local lock = ObtenerObjetivoLock()
+
+	if lock then
+		return sirve(lock) and lock or nil
+	end
+
+	local mejor, menor = nil, math.huge
+
+	for _, p in ipairs(Players:GetPlayers()) do
+		local r = ResolverObjetivoLock(p)
+		local dist = sirve(r)
+
+		if dist and dist < menor then
+			mejor, menor = r, dist
+		end
+	end
+
+	return mejor
 end
 
 local function ApuntandoAlObjetivo()
@@ -6229,6 +6319,18 @@ function IniciarDash(tipo)
 
 	if not dir then return end
 
+	-- ya pegado: te engancha al objetivo en vez de lanzarte la distancia completa del dash
+	local pegado = tipo == "adelante" and GH.ObjetivoPegado(dir)
+
+	if pegado then
+		dash.tipo, dash.dir, dash.t0 = tipo, dir, ahora
+		dash.inerciaFin = 0
+		dash.listo = ahora + ENFRIAMIENTO_DASH
+		IniciarAgarre(pegado)
+
+		return
+	end
+
 	local distancia, duracion = DISTANCIA_DASH, DURACION_DASH
 
 	if tipo == "atras" then
@@ -6441,7 +6543,6 @@ function GH.CargarAnimaciones()
 end
 
 local function SetupCharacter(newCharacter)
-	GH.eq = nil
 	estadosPrevios = {}
 	LimpiarConexionesPersonaje()
 	Pose.Destruir()
@@ -6470,7 +6571,9 @@ local function SetupCharacter(newCharacter)
 	mega.activo = false
 	mega.agarre = nil
 
-	CrearFuerzas()
+	GH.base = nil
+	GH.volaba, GH.salida = false, nil
+	GH.finAterrizaje = 0
 
 	isFloating = false
 	isSlamming = false
@@ -7035,102 +7138,41 @@ function GH.Enderezar()
 	rootPart.AssemblyAngularVelocity = Vector3.zero
 end
 
--- Tras volar o caer en picada queda inercia: durante unos segundos no se permite tropezar y,
--- si un choque tumba el cuerpo, se vuelve a poner de pie.
-GH.EQ = { DURACION = 4, MAXIMO = 15, INCLINACION_MIN = 0.7 }
+-- Devuelve el personaje a como estaba antes de volar. "final" añade la pose y el script Animate,
+-- que se dejan para después del fundido para que no haya un tirón.
+function GH.Restaurar(final)
+	DestruirFuerzas() -- quita fuerzas, giro, attachments y estelas; no quedan ni desactivados
+	FX.LimpiarViento()
 
-function GH.SoltarEquilibrio()
-	if not GH.eq then return end
+	local b = GH.base
 
-	GH.eq = nil
+	if not (b and b.hum == humanoid and humanoid.Parent) then return end
+	if rawget(ENV, "AFO_FLYSTATE") == true then return end -- Fly manda ahora sobre el cuerpo
 
-	if humanoid then
-		pcall(humanoid.SetStateEnabled, humanoid, Enum.HumanoidStateType.FallingDown, true)
-		pcall(humanoid.SetStateEnabled, humanoid, Enum.HumanoidStateType.Ragdoll, true)
-	end
-end
-
-function GH.IniciarEquilibrio()
-	if not CuerpoLibre() then return end
-
-	GH.eq = { t0 = tick() }
-
-	pcall(humanoid.SetStateEnabled, humanoid, Enum.HumanoidStateType.FallingDown, false)
-	pcall(humanoid.SetStateEnabled, humanoid, Enum.HumanoidStateType.Ragdoll, false)
-end
-
-function GH.PasoEquilibrio()
-	local eq = GH.eq
-
-	if not eq then return end
-
-	-- sentado, anclado, PlatformStand, 4D o Fly: otro sistema manda sobre el cuerpo
-	if not CuerpoLibre() or EstaSuspendido() or V4D.Activo() or rawget(ENV, "AFO_FLYSTATE") == true then
-		GH.SoltarEquilibrio()
-
-		return
+	for st, v in pairs(b.estados) do
+		pcall(humanoid.SetStateEnabled, humanoid, st, v)
 	end
 
-	local st = humanoid:GetState()
-	local enAire = humanoid.FloorMaterial == Enum.Material.Air
-	local caido = st == Enum.HumanoidStateType.FallingDown or st == Enum.HumanoidStateType.Ragdoll
-		or rootPart.CFrame.UpVector.Y < GH.EQ.INCLINACION_MIN
-
-	if caido then
-		GH.Enderezar()
-		humanoid:ChangeState(enAire and Enum.HumanoidStateType.Freefall or Enum.HumanoidStateType.GettingUp)
+	if UserInputService.MouseBehavior ~= Enum.MouseBehavior.LockCenter then
+		humanoid.AutoRotate = b.autoRotate
 	end
 
-	local edad = tick() - eq.t0
+	if not final then return end
 
-	if edad >= GH.EQ.MAXIMO or (edad >= GH.EQ.DURACION and not caido and not enAire) then
-		GH.SoltarEquilibrio()
-	end
-end
+	local ghost = character and character:FindFirstChild("DodgeAnim_Ghost")
 
-function GH.PasoFrenoAire()
-	local freno = GH.freno
-
-	if not freno then return end
-
-	if not CuerpoLibre() or EstaSuspendido() or V4D.Activo() or lastDamageTime > freno.t0
-		or tick() - freno.t0 > 15
-		or (humanoid.FloorMaterial ~= Enum.Material.Air and tick() - freno.t0 > 0.15)
-		or GH.EstaEnElSuelo() then
-		GH.freno = nil
-
-		return
+	if b.joint and b.joint.Parent and not (ghost and ghost.Value) then
+		b.joint.C0 = b.c0
 	end
 
-	local v = rootPart.AssemblyLinearVelocity
-
-	if not EsFinito(v) then return end
-
-	local plana = Vector3.new(v.X, 0, v.Z).Magnitude
-
-	if freno.ult and plana - freno.ult > 60 then
-		GH.freno = nil
-
-		return
+	if b.animate and b.animate.Parent then
+		b.animate.Disabled = b.animateOff
 	end
-
-	if humanoid.MoveDirection.Magnitude > 0.05 then
-		freno.ult = plana
-
-		return
-	end
-
-	rootPart.AssemblyLinearVelocity = Vector3.new(0, v.Y, 0)
-	freno.ult = 0
 end
 
 function GH.PasoSalida()
-	local volando = isFloating or isSlamming
-
-	if volando then
+	if isFloating or isSlamming then
 		GH.volaba, GH.salida = true, nil
-		GH.freno = nil
-		GH.eq = nil -- en vuelo los estados los gestiona el propio vuelo
 
 		return
 	end
@@ -7138,28 +7180,23 @@ function GH.PasoSalida()
 	if GH.volaba then
 		GH.volaba, GH.salida = false, tick()
 		GH.Enderezar()
-		GH.freno = { t0 = tick() }
-		GH.IniciarEquilibrio()
+
+		if CuerpoLibre() then
+			local v = rootPart.AssemblyLinearVelocity
+
+			if EsFinito(v) then
+				rootPart.AssemblyLinearVelocity = Vector3.new(0, math.min(v.Y, 0), 0)
+			end
+		end
+
+		GH.Restaurar(false)
 	end
 
-	GH.PasoFrenoAire()
-	GH.PasoEquilibrio()
-
-	if not GH.salida or tick() - GH.salida < 0.8 then return end
+	-- espera al fundido de la pose y, si hubo caída épica, a que termine su animación
+	if not GH.salida or tick() - GH.salida < 0.8 or tick() < (GH.finAterrizaje or 0) then return end
 
 	GH.salida = nil
-
-	if not CuerpoLibre() then return end
-
-	GH.GiroApagar()
-
-	local guardado = ENV.AFO_GP_C0_ORIGINAL
-	local ghost = character and character:FindFirstChild("DodgeAnim_Ghost")
-
-	if guardado and guardado.joint and guardado.joint.Parent == rootPart
-		and not (ghost and ghost.Value) and rawget(ENV, "AFO_FLYSTATE") ~= true then
-		guardado.joint.C0 = guardado.c0
-	end
+	GH.Restaurar(true)
 end
 
 function M.Start(Keys)
@@ -7444,7 +7481,6 @@ function M.Stop()
 	DetenerAnimacionesCustom(0)
 	Pose.Destruir()
 	RestaurarEstadosSuelo()
-	GH.SoltarEquilibrio()
 	DestruirFuerzas()
 	FX.Destruir()
 	GH.megaUp.activo = false
@@ -7455,11 +7491,15 @@ function M.Stop()
 	isHoldingSpace = false
 	GH.holdTimer = 0
 	GH.tSuelo = 0
-	local veniaVolando = isFloating or isSlamming or GH.freno ~= nil
+	local veniaVolando = isFloating or isSlamming
+	local porRestaurar = veniaVolando or GH.salida ~= nil
 
 	if isFloating or isSlamming or GH.salida then GH.Enderezar() end
 
-	GH.volaba, GH.salida, GH.freno = false, nil, nil
+	GH.volaba, GH.salida = false, nil
+	GH.finAterrizaje = 0
+
+	if porRestaurar then GH.Restaurar(true) end
 
 	isFloating = false
 	isSlamming = false
@@ -7742,15 +7782,21 @@ pcall(function() RunService:UnbindFromRenderStep("AFO_Camara360") end)
 		return (a + math.pi) % (2 * math.pi) - math.pi
 	end
 
-	local function lockCerca()
-		local t = rootPart and ObtenerObjetivoLock()
+	-- La 360 y el Lock conviven por turnos: 360 (Camera+1), Lock (Camera+2) y sincronizar (Camera+3),
+	-- que deja a la 360 exactamente donde apuntó el Lock para que no vuelva a tirar hacia otro lado.
+	local rollPrevio, residual = 0, nil
 
-		return t and (t.Position - rootPart.Position).Magnitude <= 200
+	local function hayLock()
+		local v = character and character:FindFirstChild("AFO_LockActive")
+
+		if v then return v.Value == true end
+
+		return rootPart ~= nil and ObtenerObjetivoLock() ~= nil
 	end
 
 	local function permitida(cam)
 		return activa and cam and cam.CameraType == Enum.CameraType.Custom and rootPart and rootPart.Parent
-			and GH.CazaModo() and not lockCerca()
+			and GH.CazaModo()
 	end
 
 	local function soltar()
@@ -7827,7 +7873,34 @@ pcall(function() RunService:UnbindFromRenderStep("AFO_Camara360") end)
 
 		if not (EsFinito(foco) and EsFinito(rot.LookVector)) then return end
 
+		-- cuánto está inclinada la imagen respecto a una cámara derecha (la del Lock)
+		rollPrevio = envolver(math.cos(pitch) < 0 and roll + math.pi or roll)
+
 		cam.CFrame = rot + (foco - rot.LookVector * dist)
+		GH.camLibre.yaw, GH.camLibre.pitch, GH.camLibre.roll = yaw, pitch, roll
+	end
+
+	local function sincronizar(dt)
+		local cam = workspace.CurrentCamera
+
+		if not (GH.camLibre and permitida(cam) and hayLock()) then
+			residual = nil
+			return
+		end
+
+		-- si estabas de cabeza al fijar, se endereza girando suave en vez de dar un salto
+		residual = (residual or rollPrevio) * math.exp(-C.SUAVE * dt)
+		if math.abs(residual) < 0.005 then residual = 0 end
+
+		local l = cam.CFrame.LookVector
+		if not EsFinito(l) then return end
+
+		yaw = math.atan2(-l.X, -l.Z)
+		pitch = math.asin(math.clamp(l.Y, -1, 1))
+		roll, quieto = residual, 0
+
+		cam.CFrame = CFrame.new(cam.CFrame.Position) * CFrame.Angles(0, yaw, 0)
+			* CFrame.Angles(pitch, 0, 0) * CFrame.Angles(0, 0, roll)
 		GH.camLibre.yaw, GH.camLibre.pitch, GH.camLibre.roll = yaw, pitch, roll
 	end
 
@@ -7874,11 +7947,13 @@ pcall(function() RunService:UnbindFromRenderStep("AFO_Camara360") end)
 
 		RunService:BindToRenderStep("AFO_Mirada360Antes", Enum.RenderPriority.Camera.Value - 1, antes)
 		RunService:BindToRenderStep("AFO_Mirada360Despues", Enum.RenderPriority.Camera.Value + 1, despues)
+		RunService:BindToRenderStep("AFO_Mirada360Sincronizar", Enum.RenderPriority.Camera.Value + 3, sincronizar)
 	end
 
 	M.Stop = function()
 		pcall(RunService.UnbindFromRenderStep, RunService, "AFO_Mirada360Antes")
 		pcall(RunService.UnbindFromRenderStep, RunService, "AFO_Mirada360Despues")
+		pcall(RunService.UnbindFromRenderStep, RunService, "AFO_Mirada360Sincronizar")
 		soltar()
 		stopBase()
 	end
@@ -8388,7 +8463,7 @@ end)()
 		if yaEstaba then return end
 
 		pcall(RunService.UnbindFromRenderStep, RunService, PASO)
-		RunService:BindToRenderStep(PASO, Enum.RenderPriority.Camera.Value + 2, paso)
+		RunService:BindToRenderStep(PASO, Enum.RenderPriority.Camera.Value + 4, paso)
 	end
 
 	M.Stop = function()
