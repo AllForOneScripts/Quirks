@@ -1209,8 +1209,6 @@ GH.CAZA = {
 
 	GYRO_RESPUESTA = 160,
 
-	FOV_EXTRA = 28,
-	FOV_RATE = 6,
 	VAPOR_GIRO = 2.2,
 	AVISO = true,
 }
@@ -1219,7 +1217,7 @@ GH.cz = {
 	sync = false, ori = CFrame.identity, vel = Vector3.zero, speed = 0,
 	wX = 0, wY = 0, wZ = 0, giro = 0, vt = Vector3.zero,
 	man = nil, barril = nil, listoBarril = 0, tapA = 0, tapD = 0, tapW = 0, postcomb = false, thr = 0,
-	gracia = 0, cfEsc = nil, fovBase = nil, fx = nil,
+	gracia = 0, cfEsc = nil, fx = nil,
 }
 
 function GH.CazaModo()
@@ -6988,45 +6986,6 @@ function GH.Guardian(dt)
 	end
 end
 
-function GH.FovSoltar()
-	local z = GH.cz
-
-	if (z.fovOff or 0) > 0 and z.fovCam then z.fovCam.FieldOfView = z.fovBase end
-
-	z.fovOff, z.fovBase, z.fovCam = 0, nil, nil
-end
-
-function GH.FovPaso(dt)
-	local C, z = GH.CAZA, GH.cz
-	local cam = workspace.CurrentCamera
-
-	if not cam then return end
-	if z.fovCam and z.fovCam ~= cam then GH.FovSoltar() end
-
-	local meta = 0
-
-	if _isActive and humanoid and humanoid.Health > 0 and GH.CazaControl() and not EstaSuspendido() then
-		meta = C.FOV_EXTRA * math.clamp((z.speed - C.VEL_CRUCERO) / (C.VEL_MAX - C.VEL_CRUCERO), 0, 1)
-	end
-
-	local extra = z.fovOff or 0
-
-	if extra == 0 then
-		if meta <= 0 then return end
-
-		z.fovBase, z.fovCam = cam.FieldOfView, cam
-	end
-
-	local rapidez = meta > extra and C.FOV_RATE or C.FOV_RATE * 2
-
-	extra += (meta - extra) * (1 - math.exp(-rapidez * math.clamp(dt, 1 / 240, 0.1)))
-
-	if meta <= 0 and extra < 0.1 then extra = 0 end
-
-	z.fovOff = extra
-	cam.FieldOfView = z.fovBase + extra
-end
-
 local function CuerpoLibre()
 	return humanoid and humanoid.Parent and humanoid.Health > 0 and rootPart and rootPart.Parent
 		and not (rootPart.Anchored or humanoid.PlatformStand or humanoid.Sit or GH.externo)
@@ -7223,8 +7182,6 @@ function M.Start(Keys)
 
 		FX.Render(dt)
 
-		GH.FovPaso(dt)
-
 		GH.PasoSalida()
 
 		GH.ActualizarMira(dt)
@@ -7350,7 +7307,6 @@ function M.Stop()
 
 	table.clear(_conns)
 	LimpiarConexionesPersonaje()
-	GH.FovSoltar()
 
 	ENV.AFO_GRAVITYPARADOX_API = nil
 	GH.externo = false
