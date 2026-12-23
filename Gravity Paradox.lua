@@ -7820,25 +7820,33 @@ end)()
 		TAM = 76,
 		SEPARACION = 8,
 		MARGEN_RESPALDO = 150,
-		TRANSPARENCIA = 0.15,
+		TRANSPARENCIA = 0.12,
 		FADE_IN = 0.18,
 		FADE_OUT = 0.15,
+		FPS = 60,
+		ESPINAS = 12,
+		GIRO_ESPINAS = 14,
+		RAYOS = true,
 		TEXTOS_BARRA = { "sobremarcha", "overdrive" },
 	}
 
 	local PASO = "AFO_BrujulaEsfera"
 	local Y = Vector3.yAxis
-	local R = H.TAM / 2 - 7
-	local BLANCO = Color3.new(1, 1, 1)
-	local CIELO = Color3.fromRGB(90, 180, 255)
-	local SUELO = Color3.fromRGB(255, 160, 70)
+	local PAD = 10
+	local C = H.TAM / 2
+	local R = C - 8
+	local NEGRO = Color3.fromRGB(12, 8, 4)
+	local CARMESI = Color3.fromRGB(255, 45, 40)
+	local SANGRE = Color3.fromRGB(150, 20, 15)
 
-	local gui, raiz, grupo, aguja, texto, tween
-	local segmentos, marcas = {}, {}
-	local visible = false
-	local barra, proximaBusqueda = nil, 0
+	local gui, raiz, grupo, disco, corona, aguja, texto, brillo, bordeGrad, tween
+	local segmentos, marcas, espinas, rayo = {}, {}, {}, {}
+	local visible, invertido = false, false
+	local barra, proximaBusqueda, espera = nil, 0, 1
 	local frente = Vector3.new(0, 0, -1)
-	local anguloAguja = 0
+	local anguloAguja, acumulado, reloj, proximoLugar = 0, 0, 0, 0
+	local proximoRayo, finRayo = 0, nil
+	local ultMirada, ultArriba, ultH, ultV
 
 	local function nuevo(clase, props, padre)
 		local o = Instance.new(clase)
@@ -7850,20 +7858,29 @@ end)()
 		return o
 	end
 
-	local function redondear(o)
-		nuevo("UICorner", { CornerRadius = UDim.new(1, 0) }, o)
-	end
-
-	local function punto(padre, tam, color, z)
-		local f = nuevo("Frame", {
+	local function caja(padre, ancho, alto, color, z, trans)
+		return nuevo("Frame", {
 			AnchorPoint = Vector2.new(0.5, 0.5),
-			Size = UDim2.fromOffset(tam, tam),
+			Position = UDim2.fromScale(0.5, 0.5),
+			Size = UDim2.fromOffset(ancho, alto),
 			BackgroundColor3 = color,
+			BackgroundTransparency = trans or 0,
 			BorderSizePixel = 0,
 			ZIndex = z,
 		}, padre)
+	end
 
-		redondear(f)
+	local function redondear(o)
+		nuevo("UICorner", { CornerRadius = UDim.new(1, 0) }, o)
+
+		return o
+	end
+
+	local function rombo(padre, tam, color, z)
+		local f = caja(padre, tam, tam, color, z)
+
+		f.Rotation = 45
+		nuevo("UIStroke", { Color = NEGRO, Thickness = 1 }, f)
 
 		return f
 	end
@@ -7873,30 +7890,33 @@ end)()
 			AnchorPoint = Vector2.new(0.5, 0.5),
 			Size = UDim2.fromOffset(tam + 4, tam + 2),
 			BackgroundTransparency = 1,
-			Font = Enum.Font.GothamBold,
+			Font = Enum.Font.GothamBlack,
 			Text = txt,
 			TextSize = tam,
 			TextColor3 = color,
-			TextStrokeTransparency = 0.5,
+			TextStrokeColor3 = NEGRO,
+			TextStrokeTransparency = 0.2,
 			ZIndex = z,
 		}, padre)
 	end
 
+	local function tramo(f, x1, y1, x2, y2, grosor)
+		local dx, dy = x2 - x1, y2 - y1
+
+		f.Position = UDim2.fromOffset((x1 + x2) / 2, (y1 + y2) / 2)
+		f.Size = UDim2.fromOffset(math.sqrt(dx * dx + dy * dy) + 1, grosor)
+		f.Rotation = math.deg(math.atan2(dy, dx))
+	end
+
 	local function circulo(fn, pasos, color, grosor, alfa)
 		for i = 0, pasos - 1 do
-			local f = nuevo("Frame", {
-				AnchorPoint = Vector2.new(0.5, 0.5),
-				BackgroundColor3 = color,
-				BorderSizePixel = 0,
-				ZIndex = 2,
-			}, segmentos.padre)
-
 			table.insert(segmentos, {
-				f = f,
+				f = caja(disco, 1, grosor, color, 3, alfa),
 				a = fn(i / pasos * math.pi * 2),
 				b = fn((i + 1) / pasos * math.pi * 2),
 				grosor = grosor,
 				alfa = alfa,
+				trans = alfa,
 			})
 		end
 	end
@@ -7910,63 +7930,90 @@ end)()
 
 		if previa then previa:Destroy() end
 
+		segmentos, marcas, espinas, rayo = {}, {}, {}, {}
+		ultMirada, ultArriba, ultH, ultV = nil, nil, nil, nil
+		invertido, finRayo = false, nil
+
 		gui = nuevo("ScreenGui", { Name = "AFO_BrujulaGui", ResetOnSpawn = false, DisplayOrder = 40 }, pg)
 		raiz = nuevo("Frame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1 }, gui)
 		grupo = nuevo("CanvasGroup", {
 			AnchorPoint = Vector2.new(0.5, 1),
-			Size = UDim2.fromOffset(H.TAM + 36, H.TAM + 16),
+			Size = UDim2.fromOffset(H.TAM + 40, H.TAM + PAD * 2 + 14),
 			BackgroundTransparency = 1,
 			GroupTransparency = 1,
 			Visible = false,
 		}, raiz)
 
-		local disco = nuevo("Frame", {
-			AnchorPoint = Vector2.new(0.5, 0),
-			Position = UDim2.fromScale(0.5, 0),
-			Size = UDim2.fromOffset(H.TAM, H.TAM),
-			BackgroundColor3 = Color3.fromRGB(10, 14, 22),
-			BackgroundTransparency = 0.6,
-			BorderSizePixel = 0,
-		}, grupo)
+		local centro = UDim2.new(0.5, 0, 0, PAD + C)
 
-		redondear(disco)
-		nuevo("UIStroke", { Color = BLANCO, Transparency = 0.7, Thickness = 1 }, disco)
+		-- corona de espinas oscuras con filo dorado, gira despacio
+		corona = caja(grupo, H.TAM, H.TAM, NEGRO, 1, 1)
+		corona.Position = centro
 
-		segmentos, marcas = { padre = disco }, {}
+		for i = 0, H.ESPINAS - 1 do
+			local a = i / H.ESPINAS * math.pi * 2
+			local largo = i % 2 == 0 and 13 or 8
+			local radio = C - 2 + largo / 2
+			local e = caja(corona, largo, i % 2 == 0 and 4 or 3, COLOR_AFO, 1)
 
-		circulo(function(a) return Vector3.new(math.sin(a), 0, -math.cos(a)) end, 36, BLANCO, 2, 0.1)
-		circulo(function(a) return Vector3.new(0, math.sin(a), -math.cos(a)) end, 28, BLANCO, 1, 0.55)
-		circulo(function(a) return Vector3.new(math.cos(a), math.sin(a), 0) end, 28, BLANCO, 1, 0.55)
+			e.Position = UDim2.fromOffset(C + math.cos(a) * radio, C + math.sin(a) * radio)
+			e.Rotation = math.deg(a) + 18
 
-		for _, m in ipairs({
-			{ "N", Vector3.new(0, 0, -1), Color3.fromRGB(255, 90, 90) },
-			{ "E", Vector3.new(1, 0, 0), BLANCO },
-			{ "S", Vector3.new(0, 0, 1), BLANCO },
-			{ "O", Vector3.new(-1, 0, 0), BLANCO },
-		}) do
-			table.insert(marcas, { o = etiqueta(disco, m[1], 9, m[3], 4), dir = m[2], texto = true })
+			nuevo("UIGradient", {
+				Color = ColorSequence.new(NEGRO, Color3.new(1, 1, 1)),
+				Transparency = NumberSequence.new(0, 0.55),
+			}, e)
+
+			table.insert(espinas, e)
 		end
 
-		table.insert(marcas, { o = punto(disco, 7, CIELO, 3), dir = Y })
-		table.insert(marcas, { o = punto(disco, 7, SUELO, 3), dir = -Y })
+		disco = redondear(caja(grupo, H.TAM, H.TAM, NEGRO, 2, 0.3))
+		disco.Position = centro
 
-		local mira = punto(disco, 6, BLANCO, 5)
-		mira.Position = UDim2.fromScale(0.5, 0.5)
-		mira.BackgroundTransparency = 1
-		nuevo("UIStroke", { Color = Color3.fromRGB(255, 214, 20), Thickness = 1.5 }, mira)
+		brillo = nuevo("UIStroke", { Color = Color3.new(1, 1, 1), Thickness = 2 }, disco)
+		bordeGrad = nuevo("UIGradient", {
+			Color = ColorSequence.new({
+				ColorSequenceKeypoint.new(0, COLOR_AFO_CLARO),
+				ColorSequenceKeypoint.new(0.5, COLOR_ESPINA_OSCURA),
+				ColorSequenceKeypoint.new(1, COLOR_AFO_OSCURO),
+			}),
+		}, brillo)
 
-		aguja = nuevo("Frame", {
-			AnchorPoint = Vector2.new(0.5, 0.5),
-			Position = UDim2.fromScale(0.5, 0.5),
-			Size = UDim2.fromScale(1, 1),
-			BackgroundTransparency = 1,
-			ZIndex = 6,
-		}, disco)
+		local nucleo = redondear(caja(disco, R * 2 + 4, R * 2 + 4, COLOR_AFO_OSCURO, 2, 0.93))
+		nuevo("UIStroke", { Color = COLOR_AFO_OSCURO, Transparency = 0.7, Thickness = 1 }, nucleo)
 
-		local flecha = etiqueta(aguja, "▲", 11, CIELO, 6)
-		flecha.Position = UDim2.new(0.5, 0, 0, 3)
+		circulo(function(a) return Vector3.new(math.sin(a), 0, -math.cos(a)) end, 28, COLOR_AFO, 2, 0)
+		circulo(function(a) return Vector3.new(0, math.sin(a), -math.cos(a)) end, 18, COLOR_AFO_OSCURO, 1, 0.45)
+		circulo(function(a) return Vector3.new(math.cos(a), math.sin(a), 0) end, 18, COLOR_AFO_OSCURO, 1, 0.45)
 
-		texto = etiqueta(grupo, "", 11, BLANCO, 2)
+		for _, m in ipairs({
+			{ "N", Vector3.new(0, 0, -1), CARMESI },
+			{ "E", Vector3.new(1, 0, 0), COLOR_AFO_CLARO },
+			{ "S", Vector3.new(0, 0, 1), COLOR_AFO_CLARO },
+			{ "O", Vector3.new(-1, 0, 0), COLOR_AFO_CLARO },
+		}) do
+			table.insert(marcas, { o = etiqueta(disco, m[1], 10, m[3], 5), dir = m[2], texto = true })
+		end
+
+		table.insert(marcas, { o = rombo(disco, 6, COLOR_AFO_CLARO, 4), dir = Y })
+		table.insert(marcas, { o = rombo(disco, 6, SANGRE, 4), dir = -Y })
+
+		-- ojo central: hacia donde miras
+		local mira = rombo(disco, 7, NEGRO, 6)
+		mira:FindFirstChildOfClass("UIStroke").Color = COLOR_AFO_CLARO
+		caja(disco, 2, 2, CARMESI, 7)
+
+		aguja = caja(disco, H.TAM, H.TAM, NEGRO, 8, 1)
+
+		local garra = etiqueta(aguja, "▲", 13, COLOR_AFO_CLARO, 8)
+		garra.Position = UDim2.new(0.5, 0, 0, 4)
+
+		for i = 1, 3 do
+			rayo[i] = caja(grupo, 1, 1, COLOR_RAYO, 9)
+			rayo[i].Visible = false
+		end
+
+		texto = etiqueta(grupo, "", 11, COLOR_AFO_CLARO, 5)
 		texto.Position = UDim2.new(0.5, 0, 1, -7)
 		texto.Size = UDim2.new(1, 0, 0, 13)
 
@@ -7974,13 +8021,16 @@ end)()
 	end
 
 	local function mostrar(v)
-		if v == visible or not grupo then return end
+		if v == visible then return end
 
 		visible = v
 
 		if tween then tween:Cancel() end
 
-		if v then grupo.Visible = true end
+		if v then
+			grupo.Visible = true
+			proximoLugar, ultMirada, proximaBusqueda, espera = 0, nil, 0, 1
+		end
 
 		tween = TweenService:Create(grupo,
 			TweenInfo.new(v and H.FADE_IN or H.FADE_OUT, Enum.EasingStyle.Sine, Enum.EasingDirection.Out),
@@ -8006,11 +8056,7 @@ end)()
 	end
 
 	local function buscarBarra()
-		local pg = gui.Parent
-
-		if not pg then return nil end
-
-		for _, o in ipairs(pg:GetDescendants()) do
+		for _, o in ipairs(gui.Parent:GetDescendants()) do
 			if o:IsA("TextLabel") and not o:IsDescendantOf(gui) then
 				local t = string.lower(o.ContentText)
 
@@ -8030,9 +8076,11 @@ end)()
 		if not (barra and barra.Parent and enPantalla(barra)) then
 			barra = nil
 
-			if os.clock() >= proximaBusqueda then
-				proximaBusqueda = os.clock() + 1
+			-- si no aparece, cada vez se busca menos seguido (recorrer la interfaz cuesta)
+			if reloj >= proximaBusqueda then
 				barra = buscarBarra()
+				espera = barra and 1 or math.min(espera * 2, 8)
+				proximaBusqueda = reloj + espera
 			end
 		end
 
@@ -8047,44 +8095,37 @@ end)()
 		end
 	end
 
-	local function dibujar(cf, dt)
-		local c = H.TAM / 2
-
+	local function esfera(cf)
 		for _, s in ipairs(segmentos) do
 			local a, b = cf:VectorToObjectSpace(s.a), cf:VectorToObjectSpace(s.b)
-			local dx, dy = (b.X - a.X) * R, (a.Y - b.Y) * R
-			local detras = a.Z + b.Z > 0
 
-			s.f.Position = UDim2.fromOffset(c + (a.X + b.X) / 2 * R, c - (a.Y + b.Y) / 2 * R)
-			s.f.Size = UDim2.fromOffset(math.sqrt(dx * dx + dy * dy) + 1, s.grosor)
-			s.f.Rotation = math.deg(math.atan2(dy, dx))
-			s.f.BackgroundTransparency = detras and 0.85 or s.alfa
+			tramo(s.f, C + a.X * R, C - a.Y * R, C + b.X * R, C - b.Y * R, s.grosor)
+
+			local trans = a.Z + b.Z > 0 and 0.82 or s.alfa
+
+			if trans ~= s.trans then
+				s.trans = trans
+				s.f.BackgroundTransparency = trans
+			end
 		end
 
 		for _, m in ipairs(marcas) do
 			local v = cf:VectorToObjectSpace(m.dir)
-			local t = v.Z > 0.05 and 0.75 or 0
+			local detras = v.Z > 0.05
 
-			m.o.Position = UDim2.fromOffset(c + v.X * R, c - v.Y * R)
+			m.o.Position = UDim2.fromOffset(C + v.X * R, C - v.Y * R)
 
-			if m.texto then
-				m.o.TextTransparency = t
-				m.o.TextStrokeTransparency = math.max(t, 0.5)
-			else
-				m.o.BackgroundTransparency = t
+			if detras ~= m.detras then
+				m.detras = detras
+
+				if m.texto then
+					m.o.TextTransparency = detras and 0.7 or 0
+					m.o.TextStrokeTransparency = detras and 0.8 or 0.2
+				else
+					m.o.BackgroundTransparency = detras and 0.7 or 0
+				end
 			end
 		end
-
-		local arriba = cf:VectorToObjectSpace(Y)
-
-		if arriba.X * arriba.X + arriba.Y * arriba.Y > 0.01 then
-			local meta = math.deg(math.atan2(arriba.X, arriba.Y))
-			local dif = (meta - anguloAguja + 180) % 360 - 180
-
-			anguloAguja += dif * (1 - math.exp(-25 * dt))
-		end
-
-		aguja.Rotation = anguloAguja
 
 		local derecha = cf.RightVector
 		local plano = Vector3.new(derecha.X, 0, derecha.Z)
@@ -8097,8 +8138,66 @@ end)()
 		local horizontal = math.floor(math.deg(math.atan2(frente.X, -frente.Z)) + 0.5) % 360
 		local vertical = math.floor(math.deg(math.atan2(mirada.Y, mirada:Dot(frente))) + 0.5)
 
-		texto.Text = string.format("↔ %d°   ↕ %+d°", horizontal, vertical)
-		texto.TextColor3 = cf.UpVector.Y < -0.05 and SUELO or BLANCO
+		if horizontal ~= ultH or vertical ~= ultV then
+			ultH, ultV = horizontal, vertical
+			texto.Text = string.format("↔ %d°   ↕ %+d°", horizontal, vertical)
+		end
+
+		-- de cabeza: la corona y los numeros se tinen de carmesi
+		local alReves = cf.UpVector.Y < -0.05
+
+		if alReves ~= invertido then
+			invertido = alReves
+			texto.TextColor3 = alReves and CARMESI or COLOR_AFO_CLARO
+
+			for _, e in ipairs(espinas) do
+				e.BackgroundColor3 = alReves and CARMESI or COLOR_AFO
+			end
+		end
+	end
+
+	local function girarAguja(cf, dt)
+		local arriba = cf:VectorToObjectSpace(Y)
+
+		if arriba.X * arriba.X + arriba.Y * arriba.Y <= 0.01 then return end
+
+		local dif = (math.deg(math.atan2(arriba.X, arriba.Y)) - anguloAguja + 180) % 360 - 180
+
+		if math.abs(dif) < 0.2 then return end
+
+		anguloAguja += dif * (1 - math.exp(-25 * dt))
+		aguja.Rotation = anguloAguja
+	end
+
+	local function chispear()
+		if finRayo then
+			if reloj >= finRayo then
+				finRayo = nil
+
+				for _, f in ipairs(rayo) do f.Visible = false end
+			end
+
+			return
+		end
+
+		if reloj < proximoRayo then return end
+
+		proximoRayo = reloj + 0.6 + math.random() * 1.1
+		finRayo = reloj + 0.09
+
+		local cx, cy = grupo.Size.X.Offset / 2, PAD + C
+		local ang = math.random() * math.pi * 2
+		local x, y = cx + math.cos(ang) * C, cy + math.sin(ang) * C
+
+		for i, f in ipairs(rayo) do
+			local a = ang + i * 0.22
+			local radio = C + (i < 3 and math.random(-4, 8) or 0)
+			local nx, ny = cx + math.cos(a) * radio, cy + math.sin(a) * radio
+
+			tramo(f, x, y, nx, ny, i == 3 and 1 or 2)
+			f.Visible = true
+			x, y = nx, ny
+		end
 	end
 
 	local function paso(dt)
@@ -8106,20 +8205,47 @@ end)()
 		local volando = _isActive and isFloating and not isSlamming and cam ~= nil
 			and humanoid ~= nil and humanoid.Health > 0
 
-		if volando and not (gui and gui.Parent) then
-			visible, barra, proximaBusqueda = false, nil, 0
+		if not (gui and gui.Parent) then
+			if not volando then return end
+
+			visible, barra = false, nil
 
 			if not construir() then return end
 		end
-
-		if not (gui and gui.Parent) then return end
 
 		mostrar(volando)
 
 		if not grupo.Visible or not cam then return end
 
-		colocar()
-		dibujar(cam.CFrame, dt)
+		acumulado += dt
+
+		if acumulado < 1 / H.FPS - 0.001 then return end
+
+		local d = math.min(acumulado, 0.1)
+
+		acumulado = 0
+		reloj += d
+
+		if reloj >= proximoLugar then
+			proximoLugar = reloj + 0.25
+			colocar()
+		end
+
+		local cf = cam.CFrame
+		local mirada, arriba = cf.LookVector, cf.UpVector
+
+		-- la esfera solo se redibuja si la camara ha girado
+		if not ultMirada or mirada:Dot(ultMirada) < 0.99998 or arriba:Dot(ultArriba) < 0.99998 then
+			ultMirada, ultArriba = mirada, arriba
+			esfera(cf)
+		end
+
+		girarAguja(cf, d)
+
+		corona.Rotation = (reloj * H.GIRO_ESPINAS) % 360
+		bordeGrad.Rotation = (reloj * 90) % 360
+
+		if H.RAYOS then chispear() end
 	end
 
 	local startBase, stopBase = M.Start, M.Stop
