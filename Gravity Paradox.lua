@@ -1,18 +1,3 @@
--- Gravity Paradox v31 (mirada vertical 360 con los controles de Roblox; sin maniobras acrobaticas)
--- Gravity Paradox v29 (se quita la camara 360: vuelve la camara normal de Roblox)
--- Gravity Paradox v28 (dash dirigibles, laterales de 100 studs, AA / DD sin trayectoria fija)
--- Gravity Paradox v27 (camara con giro vertical de 360 grados en vuelo)
--- Gravity Paradox v26 (combate aereo: piedra, maniobras de pelea con lock, mega turbo restaurado)
--- Gravity Paradox v24 (sobre v23: modo caza sin teclas = sin movimiento, sin llama, mucha mas agilidad, postcombustion con doble toque en W)
--- Gravity Paradox v23 (sobre v22: MODO CAZA: vuelo estilo caza con alabeo 3D, postcombustion, toneles, loops, Immelmann y Split-S; V alterna con el vuelo clasico)
--- Gravity Paradox v21 (sobre v20: dash adelante/atras/laterales con +25% de potencia, ajustable con GH.POTENCIA_DASH)
--- Gravity Paradox v20 (sobre v19: bloqueo con F portado de Fly: misma animacion y mismo comportamiento de respiracion)
--- Gravity Paradox v19 (sobre v18: optimizacion de rendimiento: escrituras a constraints solo si cambian, viento y estelas
--- mas baratos, guardian mas liviano y perfilador eliminado)
--- Gravity Paradox v16 (sobre v15: inclinacion del cuerpo con el cursor, direccion de vuelo mas pulida y dash lateral con la pose lateral sostenida)
--- Gravity Paradox v12 (sobre v11: giro estable con AlignOrientation + anti-volteo, viento desde el cuerpo, dash sin frenazo final)
--- Gravity Paradox v11: dash con control lateral, el vuelo solo se apaga con la tecla de vuelo,
--- mega turbo hacia arriba estilo Fly (mantener Space) y anti-tambaleo.
 local M = {}
 
 local Players = game:GetService("Players")
@@ -103,7 +88,7 @@ local DELTA_V_REF = (POTENCIA_ASCENSO + 1) * ALTURA_DESPEGUE / TIEMPO_ASCENSO_DE
 local VIENTO_ACTIVO = true
 local VIENTO_VEL_MIN = 6
 local VIENTO_VEL_MAX = 240
-local VIENTO_RAYAS = 3 -- v19: antes 4 (v16: 8). Cada Trail se reconstruye cada frame y a velocidad de picada es lo que mas pesa
+local VIENTO_RAYAS = 3
 local VIENTO_VIDA = 0.3
 local VIENTO_LARGO_MAX = 28
 local DURACION_IMPACTO = 0.3
@@ -173,45 +158,38 @@ local _keys = {}
 local isHoldingSpace = false
 local isFloating = false
 
--- v7: config y estado nuevos en UNA tabla (evita pasar el limite de locals del chunk)
 local GH = {
-	TIEMPO_ACTIVAR = 0.75,            -- mantener Space en tierra/aire para activar el vuelo (s)
-	TIEMPO_ACTIVAR_TRAS_SLAM = 0.45,  -- mismo, si acabas de aplastar el suelo
-	TIEMPO_ACTIVAR_HERIDO = 0.25,     -- mismo, si te hirieron hace poco
+	TIEMPO_ACTIVAR = 0.75,
+	TIEMPO_ACTIVAR_TRAS_SLAM = 0.45,
+	TIEMPO_ACTIVAR_HERIDO = 0.25,
 	INICIO_VISUAL_FRACCION = 0.45,
 	INICIO_VISUAL_MIN = 0.1,
-	AIM_MOUSE = true,                 -- apuntar con el cursor (sistema de mouse de Fly)
-	AIM_PITCH_MAX = 85,               -- inclinacion maxima del apuntado (grados)
-	-- v11: mega turbo hacia arriba (como Fly): mantener Space con el vuelo activo
-		TIEMPO_MEGA_SUBIDA = 1.0,         -- segundos manteniendo Space para activar el mega turbo hacia arriba
-		VEL_MEGA_SUBIDA = 520,            -- velocidad vertical del mega turbo hacia arriba (studs/s)
-		PESO_MEGA_SUBIDA = 2,             -- peso del eje Y en el vector de deseo (Fly usa 2)
-		-- v11: control lateral durante el dash (studs/s extra con A/D respecto a la direccion del dash, 0 = apagado)
+	AIM_MOUSE = true,
+	AIM_PITCH_MAX = 85,
+		TIEMPO_MEGA_SUBIDA = 1.0,
+		VEL_MEGA_SUBIDA = 520,
+		PESO_MEGA_SUBIDA = 2,
 		DASH_VEL_LATERAL = 80,
-		-- v11: false = el vuelo SOLO se apaga con la tecla de vuelo (no aterriza ni se apaga al chocar con el suelo)
 		AUTO_ATERRIZAR = false,
-		-- v12: al apagar el vuelo con la tecla estando a esta altura (studs) o mas sobre el suelo, en vez de caer normal
-		-- se ejecuta la caida epica de v5. 0 = desactivado
 		ALTURA_CAIDA_EPICA_APAGAR = 45,
-		-- v11: aplica la fuerza de velocidad en el centro de masa y anula el balanceo (pitch/roll) del cuerpo
 		ANTI_TAMBALEO = true,
 		megaUp = { activo = false, t = 0 },
-	VELOCIDAD_SALIDA_DASH = 70,       -- v12: ahora es solo el MINIMO; la salida real es dinamica (ver FACTOR_SALIDA_DASH)
-	FACTOR_SALIDA_DASH = 1.15,        -- v12: salida del dash = velocidad de vuelo actual x este factor
-	FACTOR_SALIDA_ENTRADA = 0.6,      -- v12: ademas nunca sale por debajo de esta fraccion de la velocidad con la que entraste
+	VELOCIDAD_SALIDA_DASH = 70,
+	FACTOR_SALIDA_DASH = 1.15,
+	FACTOR_SALIDA_ENTRADA = 0.6,
 	ACEL_INERCIA_DASH = 10,
 	INERCIA_DASH = 2.2,
-	INERCIA_ARRASTRE = 1.0,           -- v12: antes 1.7 (frenaba demasiado fuerte al terminar el dash sin teclas)
-	VEL_SUBIR = 220,                  -- velocidad vertical al mantener Space (studs/s)
-	VEL_BAJAR = 300,                  -- velocidad vertical al mantener Ctrl (studs/s)
-	AIM_PITCH_CURSOR = true,          -- v16: true = el pitch (y la inclinacion del cuerpo) siguen el cursor; false = solo la camara
-	AIM_YAW_OFFSET_MAX = 60,          -- v12: maximo giro (grados) del cuerpo hacia el cursor respecto a la camara
-	INCLINAR_PITCH = true,            -- v12: el cuerpo se inclina arriba/abajo siguiendo la mira (antes solo giraba izq/der)
-	INCLINACION_PITCH = 1.0,          -- v12: cuanto de la inclinacion de la mira se aplica al cuerpo (0..1)
-	INCLINACION_MAX = 80,             -- v12: inclinacion maxima del cuerpo (grados)
-	INCLINACION_RATE = 10,            -- v12: suavizado de la inclinacion
-	ACEL_VERTICAL_INERCIA = 160,      -- v12: tras un dash, la velocidad vertical se anula a esta aceleracion (evita bajar solo)
-	GYRO_RESPUESTA = 60,              -- v12: Responsiveness del AlignOrientation (5-200). Reemplaza al BodyGyro (P/D fijos, inestable)
+	INERCIA_ARRASTRE = 1.0,
+	VEL_SUBIR = 220,
+	VEL_BAJAR = 300,
+	AIM_PITCH_CURSOR = true,
+	AIM_YAW_OFFSET_MAX = 60,
+	INCLINAR_PITCH = true,
+	INCLINACION_PITCH = 1.0,
+	INCLINACION_MAX = 80,
+	INCLINACION_RATE = 10,
+	ACEL_VERTICAL_INERCIA = 160,
+	GYRO_RESPUESTA = 60,
 	GYRO_P = 600000,
 	GYRO_D = 2500,
 	GYRO_MAX_TORQUE = 1000000,
@@ -219,7 +197,7 @@ local GH = {
 	GIRO_MAX = 40,
 	gyro = nil,
 	gyroYaw = nil,
-	PITCH_MOV_RATE = 60,              -- v16: suavizado del pitch que usa el MOVIMIENTO (el cuerpo conserva INCLINACION_RATE)
+	PITCH_MOV_RATE = 60,
 	pitchMov = nil,
 	autoRotatePrev = false,
 	aimSuave = nil,
@@ -228,18 +206,17 @@ local GH = {
 	lastSlamEndTime = 0,
 	slamPrev = false,
 
-	-- v10: movimiento y activacion estilo Fly + suavidad entre animaciones
-	MOVIMIENTO_FLY = true,            -- true: arriba/abajo/WASD/frenado igual que Fly. false: movimiento anterior de Gravity Paradox
-	FLY_ACEL = { normal = 90, turbo = 70, megaup = 70 },  -- suavizado exponencial de la velocidad (ACCEL_RATE de Fly)
-	PARADA_INSTANTANEA = true,        -- al soltar las teclas frena en seco (INSTANT_STOP de Fly)
-	DESACTIVAR_APLASTA = false,       -- false: la tecla de vuelo apaga el vuelo directo (como Fly). true: aplasta el suelo
-	FRENO_SALIDA_FRAMES = 6,          -- frames frenando X/Z al apagar con la tecla (igual que disableFlight de Fly)
-	despegado = true,                 -- false solo tras activar con la tecla estando en el suelo (no aterriza solo hasta despegar)
-	FADE_ENTRADA = 0.25,              -- fundido al entrar en las poses de vuelo (s)
-	FADE_SALIDA = 0.3,                -- fundido al salir de las poses de vuelo (s)
-	FADE_AJENAS = 0.2,                -- fundido al apagar las animaciones del juego al empezar a volar (s)
-	FADE_FIN_ANIM = 0.15,             -- fundido al terminar una animacion no repetida (s)
-	FADE_DASH = 0.08,                 -- fundido de entrada de las animaciones de dash lateral/atras (s)
+	MOVIMIENTO_FLY = true,
+	FLY_ACEL = { normal = 90, turbo = 70, megaup = 70 },
+	PARADA_INSTANTANEA = true,
+	DESACTIVAR_APLASTA = false,
+	FRENO_SALIDA_FRAMES = 6,
+	despegado = true,
+	FADE_ENTRADA = 0.25,
+	FADE_SALIDA = 0.3,
+	FADE_AJENAS = 0.2,
+	FADE_FIN_ANIM = 0.15,
+	FADE_DASH = 0.08,
 	finAnim = setmetatable({}, { __mode = "k" }),
 }
 local isSlamming = false
@@ -248,13 +225,8 @@ local estabaSuspendido = false
 
 local character, humanoid, rootPart, animator
 local animVuelo, animReSalto, animImpacto, animDespertar
--- v20: BLOQUEO (tecla F), portado de Fly. Misma animacion (rbxassetid 107456513) y mismo comportamiento: arranca en
--- INICIO_PERC de la pista a VEL_RAPIDO; al llegar a RESPIRO_PERC se frena a VEL_LENTO y la pista "respira" oscilando
--- entre OSCILA_MIN y OSCILA_MIN + OSCILA_RANGE. Se corta al soltar F, al recibir dano o al empezar un dash / mega subida.
 GH.TECLA_BLOQUEO = Enum.KeyCode.F
 
--- v21: multiplicador de potencia de TODOS los dash (adelante, atras y laterales). Escala la distancia Y la velocidad de salida,
--- asi toda la curva del impulso sube igual (1.25 = +25 %) y la duracion no cambia.
 GH.POTENCIA_DASH = 1.25
 GH.BLOQ = {
 	ACTIVO = true,
@@ -297,7 +269,6 @@ local function DireccionCamara(cam)
 end
 
 local function DireccionDash(tipo, cam)
-	-- v23: en modo caza el dash sale a lo largo de la NARIZ (adelante / atras) o del ALA (izq / der)
 	if GH.CazaControl and GH.CazaControl() and GH.cz.sync then
 		return GH.DirDash(tipo)
 	end
@@ -388,7 +359,6 @@ local V4D = {}
 V4D.cache = { t = -1, api = nil }
 
 function V4D.Api()
-	-- v16: se consulta como mucho una vez por ~4 ms (antes: varias veces por frame, cada una con pcall)
 	local c = V4D.cache
 	local ahora = os.clock()
 
@@ -476,17 +446,9 @@ local function EsFinito(v)
 		and math.abs(v.X) < 1e9 and math.abs(v.Y) < 1e9 and math.abs(v.Z) < 1e9
 end
 
--- Sistema de mouse portado de Fly (FlightController.getAimCFrame):
--- la direccion de vuelo sale del rayo del cursor, no del centro de la camara.
--- Con shift-lock (MouseBehavior = LockCenter) el cursor esta centrado y da lo mismo que la camara.
--- v12: SIN PUNTOS MUERTOS. Antes el yaw salia de la direccion horizontal del rayo del cursor: con la camara muy
--- inclinada (o el cursor cerca del cenit / fuera de la ventana) esa direccion saltaba ~180 grados y el cuerpo
--- se volvia loco. Ahora el yaw = yaw de la camara + angulo horizontal del cursor en PANTALLA (acotado), el pitch
--- sale de la camara, y el "adelante" de la camara es estable incluso mirando recto arriba/abajo.
 local function AdelanteHorizontalCamara(cam)
 	local cf = cam.CFrame
 	local l, u = cf.LookVector, cf.UpVector
-	-- mirando arriba/abajo, el UpVector apunta (hacia atras/adelante) en horizontal: se combinan y nunca se anula
 	local v = Vector3.new(l.X, 0, l.Z) - math.sign(l.Y) * Vector3.new(u.X, 0, u.Z)
 
 	if v.Magnitude > 1e-3 then
@@ -500,7 +462,6 @@ local function AdelanteHorizontalCamara(cam)
 	return Vector3.new(rl.X, 0, rl.Z).Unit
 end
 
--- devuelve: direccion de mira (con pitch), direccion horizontal (yaw), pitch en radianes
 function GH.MiraCruda(cam)
 	cam = cam or workspace.CurrentCamera
 
@@ -533,14 +494,12 @@ function GH.MiraCruda(cam)
 		end
 	end
 
-	-- cursor a la derecha => girar a la derecha (giro negativo sobre +Y)
 	local yawDir = CFrame.Angles(0, -off, 0):VectorToWorldSpace(fwd)
 
 	local planoLook = math.sqrt(look.X * look.X + look.Z * look.Z)
 	local pitch = math.atan2(look.Y, planoLook)
 
 	if GH.AIM_PITCH_CURSOR then
-		-- v16: pitch exacto del rayo que pasa por el cursor (con shiftlock el cursor esta al centro = camara)
 		if rayY then
 			pitch = math.asin(math.clamp(rayY, -1, 1))
 		else
@@ -557,10 +516,7 @@ function GH.MiraCruda(cam)
 	return dir, yawDir, pitch
 end
 
--- se actualiza UNA vez por frame (RenderStepped) y todo lo demas lee el mismo valor: evita temblores en dash
 function GH.ActualizarMira(dt)
-	-- v16: fuera del vuelo no se calcula nada (antes corria cada frame siempre). Al volver a volar el primer
-	-- frame engancha directo (aimSuave = nil) y DireccionMira calcula bajo demanda si alguien la pide.
 	if not (_isActive and (isFloating or isSlamming)) then
 		GH.aimSuave = nil
 		GH.yawSuave = nil
@@ -795,8 +751,6 @@ local function DetenerAnimacionesCustom(fadeTime)
 	Pose.Apagar(fadeTime)
 end
 
--- v10: una animacion no repetida, al terminar, corta de golpe. Esto la funde en sus ultimos
--- instantes (tiene en cuenta la velocidad de reproduccion) para que no haya salto visual.
 function GH.SuavizarFinal(track, fade)
 	if not track then return end
 
@@ -865,9 +819,6 @@ function GH.GiroApagar()
 	end
 end
 
--- v12: el BodyGyro (P=600000 / D=2500 fijos, sin importar la masa del personaje) se volvia inestable con
--- accesorios/herramientas o picos de lag y el cuerpo giraba sin control. AlignOrientation es un constraint
--- estable (Responsiveness) e independiente de la masa.
 function GH.CrearGiro()
 	if not rootPart then return end
 
@@ -904,7 +855,7 @@ function GH.CrearGiro()
 	GH.gyro = g
 end
 
-GH.fc = {} -- v19: cache de las ultimas escrituras a las fuerzas (se invalida al crear/apagar/encender)
+GH.fc = {}
 
 local function DestruirFuerzas()
 	GH.GiroApagar()
@@ -1026,7 +977,6 @@ local function EncenderFuerzas()
 end
 
 function GH.DashLateralActivo()
-	-- v22: el dash hacia atras tambien cuenta: el cuerpo sigue mirando hacia adelante (como en Fly) en vez de girar 180 grados
 	return mega.agarre == nil and tick() < dash.fin
 		and (dash.tipo == "izq" or dash.tipo == "der" or dash.tipo == "atras")
 end
@@ -1034,8 +984,6 @@ end
 function GH.ActualizarGiro(dt)
 	if not (humanoid and rootPart) then return end
 
-	-- v12: autocuracion. Antes, si el gyro desaparecia o quedaba mal enlazado, esta funcion hacia "return" en
-	-- silencio y el cuerpo dejaba de obedecer tus direcciones hasta reactivar el vuelo.
 	local g = GH.gyro
 
 	if not (g and g.Parent == rootPart and g.Attachment0 and g.Attachment0.Parent == rootPart) then
@@ -1072,8 +1020,6 @@ function GH.ActualizarGiro(dt)
 		dir = dash.dir
 		rapido = true
 	else
-		-- v16: en un dash lateral el cuerpo NO gira hacia el lado: sigue mirando hacia donde apunta la mira
-		-- (sin inclinacion, porque el desplazamiento es horizontal)
 		dir = GH.DashLateralActivo() and (GH.yawSuave or GH.DireccionMira()) or GH.DireccionMira()
 	end
 
@@ -1091,8 +1037,6 @@ function GH.ActualizarGiro(dt)
 
 	local cur = GH.gyroYaw
 
-	-- v12: yaw. Fuera de impulsos se usa la direccion horizontal suavizada de la mira (estable, sin saltos en el cenit).
-	-- En dash/agarre se usa la direccion del impulso; si es casi vertical, se mantiene el yaw de la mira.
 	local yx, yz = dir.X, dir.Z
 	local impulso = mega.agarre ~= nil or (tick() < dash.fin and not GH.DashLateralActivo())
 
@@ -1119,9 +1063,6 @@ function GH.ActualizarGiro(dt)
 
 	GH.gyroYaw = cur
 
-	-- v12: inclinacion arriba/abajo (pitch). Antes el cuerpo solo giraba izquierda/derecha. Ahora sigue la
-	-- inclinacion de la mira (o del impulso): picada = cabeza hacia abajo, subida = hacia arriba. Con el mega turbo
-	-- vertical el cuerpo se mantiene recto.
 	local pitchObj = 0
 
 	if GH.INCLINAR_PITCH and not GH.megaUp.activo and dir.Magnitude > 1e-3 then
@@ -1138,8 +1079,6 @@ function GH.ActualizarGiro(dt)
 
 	GH.gyroPitch = GH.gyroPitch + (pitchObj - GH.gyroPitch) * (1 - math.exp(-GH.INCLINACION_RATE * d))
 
-	-- v16: el movimiento usa su propio pitch, casi instantaneo. Antes seguia al pitch visual del cuerpo (suavizado
-	-- lento) y por eso al pasar de picada a subida seguias bajando un momento.
 	if not GH.pitchMov or GH.pitchMov ~= GH.pitchMov then
 		GH.pitchMov = pitchObj
 	end
@@ -1149,15 +1088,12 @@ function GH.ActualizarGiro(dt)
 	if cur == cur then
 		local objetivo = CFrame.Angles(0, cur, 0) * CFrame.Angles(GH.gyroPitch, 0, 0)
 
-		-- red de seguridad anti-volteo: si el cuerpo se alejo mas de ~60 grados de la orientacion objetivo
-		-- (el "giro de rombo"), se endereza al instante y se anula el giro residual.
 		if rootPart.CFrame.UpVector:Dot(objetivo.UpVector) < 0.5 then
 			rootPart.AssemblyAngularVelocity = Vector3.zero
 			rootPart.CFrame = CFrame.new(rootPart.Position) * objetivo
 			GH.gUY = nil
 		end
 
-		-- v19: el constraint solo se actualiza si la orientacion objetivo cambio (> 0.01 grados)
 		if not GH.gUY or math.abs(cur - GH.gUY) > 2e-4 or math.abs(GH.gyroPitch - GH.gUP) > 2e-4 then
 			GH.gUY, GH.gUP = cur, GH.gyroPitch
 			g.CFrame = objetivo
@@ -1165,10 +1101,6 @@ function GH.ActualizarGiro(dt)
 	end
 end
 
--- v11: ANTI-TAMBALEO. El LinearVelocity empujaba desde el attachment del HumanoidRootPart, que NO esta en el
--- centro de masa del cuerpo (las poses desplazan/inclinan el torso con RootJoint.C0). Esa fuerza fuera de eje
--- generaba un par que hacia balancear al personaje. Se mueve el attachment al centro de masa del ensamble
--- (igual que BodyVelocity en Fly) y se anula el balanceo en X/Z; el giro (yaw) lo sigue llevando el BodyGyro.
 function GH.EstabilizarCuerpo()
 	local tCom = os.clock()
 
@@ -1184,13 +1116,8 @@ function GH.EstabilizarCuerpo()
 		fuerzaAttach.WorldPosition = com
 	end
 
-	-- v12: ya no se anula la velocidad angular X/Z: el AlignOrientation mantiene la orientacion y anularla
-	-- impediria inclinar el cuerpo arriba/abajo.
 end
 
--- v12: inercia tras el dash. El impulso conservaba su componente vertical (p. ej. un dash apuntando un poco hacia
--- abajo) y el personaje seguia bajando "porque si". Ahora solo se conserva la inercia horizontal; la vertical se
--- lleva rapido a 0 (o a la sustentacion si mantienes Space).
 function GH.FrenarInercia(vel, aI, dt)
 	local nh = AcercarVector(Vector3.new(vel.X, 0, vel.Z), Vector3.zero, aI * dt)
 	local objY = isHoldingSpace and VELOCIDAD_SUSTENTACION or VELOCIDAD_CAIDA_PLANEO
@@ -1201,8 +1128,6 @@ function GH.FrenarInercia(vel, aI, dt)
 	return Vector3.new(nh.X, ny, nh.Z)
 end
 
--- v19: las propiedades de un constraint solo se escriben si cambiaron de verdad (escribir cada frame obliga al motor
--- de fisica a recalcular el ensamble aunque el valor sea casi identico).
 local function EscribirVelocidad(v, fMax)
 	local c = GH.fc
 
@@ -1232,12 +1157,6 @@ local function MasaEnsamble()
 	return c.masa
 end
 
--- =====================================================================
--- v24: MODO CAZA. Vuelo de alta velocidad estilo caza: la velocidad sigue a la NARIZ, el cuerpo tiene orientacion 3D
--- completa (con alabeo) y se puede hacer toneles, loops, Immelmann y Split-S.
--- Ajustes base del modo de combate. Los controles estan descritos en el bloque "COMBATE AEREO" del final.
--- V = alternar combate <-> vuelo clasico.
--- =====================================================================
 GH.CAZA = {
 	ACTIVO = true,
 	TECLA_ALTERNAR = Enum.KeyCode.V,
@@ -1245,27 +1164,25 @@ GH.CAZA = {
 	TECLA_IMMELMANN = Enum.KeyCode.R,
 	TECLA_SPLITS = Enum.KeyCode.X,
 
-	-- velocidades (studs/s)
-	VEL_MIN = 35,                -- minimo mientras mantienes alguna tecla de vuelo
-	VEL_LENTO = 45,              -- W + S
+	VEL_MIN = 35,
+	VEL_LENTO = 45,
 	VEL_CRUCERO = 125,
 	VEL_POSTCOMB = 260,
-	VEL_MAX = 320,               -- tope en picada (el exceso de un dash decae solo)
-	ACEL_ARRANQUE = 600,         -- empuje extra al arrancar desde parado (se reduce al acercarte al crucero)
-	ACEL_RECUPERAR = 70,         -- empuje base para volver al crucero
+	VEL_MAX = 320,
+	ACEL_ARRANQUE = 600,
+	ACEL_RECUPERAR = 70,
 	ACEL_POSTCOMB = 160,
-	ACEL_FRENO = 260,            -- aerofreno (S)
-	ACEL_PARAR = 300,            -- sin teclas: frenada en seco (+ ARRASTRE_PARAR * velocidad)
+	ACEL_FRENO = 260,
+	ACEL_PARAR = 300,
 	ARRASTRE_PARAR = 2.0,
-	ACEL_SOLTAR = 15,            -- resistencia base al ir por encima del objetivo
-	ARRASTRE = 0.35,             -- resistencia extra proporcional al exceso de velocidad
-	GRAVEDAD_ENERGIA = 80,       -- picar gana / trepar pierde (studs/s^2 por unidad de pendiente)
-	SANGRADO_GIRO = 0.04,        -- energia perdida al girar cerrado
-	SEGUIR_VEL = 30,             -- cuanto tarda la velocidad real en alinearse con la nariz (mas alto = mas directo)
+	ACEL_SOLTAR = 15,
+	ARRASTRE = 0.35,
+	GRAVEDAD_ENERGIA = 80,
+	SANGRADO_GIRO = 0.04,
+	SEGUIR_VEL = 30,
 	ACEL_FUERZA_MIN = 2500,
 	POSTCOMB_DOBLE_TOQUE = 0.3,
 
-	-- agilidad (grados/s)
 	CABECEO_MAX = 270,
 	GUINADA_MAX = 220,
 	ALABEO_MAX = 430,
@@ -1274,15 +1191,13 @@ GH.CAZA = {
 	GANANCIA_PUNTERIA = 12,
 	RESP_ANGULAR = 26,
 	RESP_ALABEO = 22,
-	VEL_ESQUINA = 140,           -- velocidad a la que el caza gira mejor
-	PERDIDA_ESQUINA = 0.2,       -- cuanto se pierde de agilidad en los extremos (muy lento / muy rapido)
+	VEL_ESQUINA = 140,
+	PERDIDA_ESQUINA = 0.2,
 
-	-- alabeo automatico (ladearse al girar y enderezarse)
 	ALABEO_AUTO_MAX = 70,
 	ALABEO_GANANCIA = 8,
 	ALABEO_AUTO_RATE = 450,
 
-	-- maniobras
 	BARRIL_DOBLE_TOQUE = 0.28,
 	BARRIL_DURACION = 0.45,
 	BARRIL_RADIO = 5.5,
@@ -1290,15 +1205,14 @@ GH.CAZA = {
 	LOOP_RADIO = 28,
 	LOOP_W_MIN = 3.0,
 	LOOP_W_MAX = 7.5,
-	MANIOBRA_ALABEO = 8.5,       -- rad/s al hacer el medio tonel de Immelmann / Split-S
+	MANIOBRA_ALABEO = 8.5,
 
 	GYRO_RESPUESTA = 160,
 
-	-- efectos
 	FOV_EXTRA = 28,
 	FOV_RATE = 6,
-	VAPOR_GIRO = 2.2,            -- rad/s de giro a partir del cual salen estelas de condensacion
-	AVISO = true,                -- notificacion al alternar el modo
+	VAPOR_GIRO = 2.2,
+	AVISO = true,
 }
 
 GH.cz = {
@@ -1308,7 +1222,6 @@ GH.cz = {
 	gracia = 0, cfEsc = nil, fovBase = nil, fx = nil,
 }
 
--- modo activo (vuelo + opcion encendida) / control real (ademas: sin agarre, sin despegue ni guardian externo)
 function GH.CazaModo()
 	return GH.CAZA.ACTIVO and isFloating and not isSlamming
 end
@@ -1323,7 +1236,6 @@ function GH.CazaSync()
 	local rap = EsFinito(vel) and vel.Magnitude or 0
 
 	if rap < 25 then
-		-- parado: el cuerpo se orienta hacia la mira (sin lanzarte hacia delante: sin teclas no te mueves)
 		local aim = GH.DireccionMira() or rootPart.CFrame.LookVector
 
 		if not EsFinito(aim) or aim.Magnitude < 0.01 then aim = rootPart.CFrame.LookVector end
@@ -1427,7 +1339,6 @@ function GH.CazaAlternar()
 	end
 end
 
--- orientacion: integra los giros locales (cabeceo / guinada / alabeo) y se la pasa al AlignOrientation
 function GH.CazaOrientar(dt)
 	local C, z = GH.CAZA, GH.cz
 
@@ -1469,7 +1380,6 @@ function GH.CazaOrientar(dt)
 		if UserInputService:IsKeyDown(Enum.KeyCode.A) then rollIn -= 1 end
 	end
 
-	-- agilidad segun la velocidad (maxima a VEL_ESQUINA)
 	local sp = z.speed
 	local rango = sp > C.VEL_ESQUINA and (C.VEL_MAX - C.VEL_ESQUINA) or (C.VEL_ESQUINA - C.VEL_MIN)
 	local u = math.min(1, math.abs(sp - C.VEL_ESQUINA) / math.max(rango, 1))
@@ -1479,11 +1389,10 @@ function GH.CazaOrientar(dt)
 
 	local wx, wy, wz = 0, 0, 0
 	local man, bar = z.man, z.barril
-	local directo = false -- true = las tasas se aplican tal cual (maniobras con angulo exacto)
+	local directo = false
 	local autoAlabeo = true
 
 	if man then
-		-- maniobra automatica: angulo exacto por fase
 		local fase = man.fases[man.i]
 		local rampa = math.min(1, (ahora - man.t0) / 0.1)
 		local w
@@ -1506,7 +1415,7 @@ function GH.CazaOrientar(dt)
 		if fase.eje == "pitch" then
 			wx = w
 		else
-			wz = -w * man.lado -- alabeo a la derecha = giro negativo sobre +Z local
+			wz = -w * man.lado
 		end
 
 		if man.acum >= fase.ang then
@@ -1519,7 +1428,6 @@ function GH.CazaOrientar(dt)
 		directo = true
 		autoAlabeo = false
 	else
-		-- tonel: perfil de alabeo suave (integra exactamente 2*pi)
 		local escala = 1
 
 		if bar then
@@ -1528,7 +1436,6 @@ function GH.CazaOrientar(dt)
 		end
 
 		if stick ~= 0 then
-			-- palanca: cabeceo directo (mantener Space = loop continuo); la mira se ignora mientras tanto
 			wx = stick > 0 and pMax * C.PALANCA_TIRAR or -pMax * C.PALANCA_EMPUJAR * 1.0
 			autoAlabeo = false
 		else
@@ -1539,7 +1446,6 @@ function GH.CazaOrientar(dt)
 				local ang = math.acos(math.clamp(-a.Z, -1, 1))
 
 				if ang > 1e-3 then
-					-- eje de giro = adelante x mira (en local). Mira justo detras: tirar hacia arriba
 					local ax, ay = a.Y, -a.X
 					local m = math.sqrt(ax * ax + ay * ay)
 					local ux, uy = 1, 0
@@ -1559,7 +1465,6 @@ function GH.CazaOrientar(dt)
 			local rate = 0
 
 			if s >= 1 then
-				-- se completa exactamente la vuelta
 				rate = math.max(2 * math.pi - bar.phi, 0) / dt
 				bar.phi = 2 * math.pi
 			else
@@ -1584,7 +1489,6 @@ function GH.CazaOrientar(dt)
 			end
 		end
 
-		-- alabeo automatico: ladearse hacia donde giras y enderezarse (tambien desde invertido)
 		if autoAlabeo then
 			local f = z.ori.LookVector
 
@@ -1592,7 +1496,7 @@ function GH.CazaOrientar(dt)
 				local Rl = f:Cross(Vector3.yAxis).Unit
 				local Ul = Rl:Cross(f)
 				local U = z.ori.UpVector
-				local banda = math.atan2(U:Dot(Rl), U:Dot(Ul)) -- + = ala derecha abajo
+				local banda = math.atan2(U:Dot(Rl), U:Dot(Ul))
 				local objetivo = -math.clamp(wy / math.max(yMax, 1e-3), -1, 1) * math.rad(C.ALABEO_AUTO_MAX)
 				local err = (objetivo - banda + math.pi) % (2 * math.pi) - math.pi
 				local lim = math.rad(C.ALABEO_AUTO_RATE)
@@ -1630,7 +1534,7 @@ function GH.CazaOrientar(dt)
 
 	local o = z.ori
 
-	z.ori = CFrame.lookAt(Vector3.zero, o.LookVector, o.UpVector) -- reortonormaliza
+	z.ori = CFrame.lookAt(Vector3.zero, o.LookVector, o.UpVector)
 
 	local c = z.cfEsc
 
@@ -1640,8 +1544,6 @@ function GH.CazaOrientar(dt)
 	end
 end
 
--- velocidad: empuje + energia (picar gana, trepar y girar pierden) y direccion = nariz (+ helice del tonel).
--- SIN TECLAS el objetivo es 0: frenada en seco y sin deriva (la energia solo cuenta mientras vuelas).
 function GH.CazaVelocidad(masa)
 	local C, z = GH.CAZA, GH.cz
 
@@ -1669,7 +1571,6 @@ function GH.CazaVelocidad(masa)
 
 	if not w then z.postcomb = false end
 
-	-- maniobras automaticas siempre llevan empuje
 	if z.man or z.barril then mov = true end
 
 	local hayEntrada = mov or s
@@ -1714,7 +1615,6 @@ function GH.CazaVelocidad(masa)
 
 	local velActual = rootPart.AssemblyLinearVelocity
 
-	-- choque: si el mundo te frena, pierdes velocidad
 	if ahora > z.gracia and nuevo > 1 and EsFinito(velActual) then
 		local real = velActual:Dot(fwd)
 
@@ -1810,7 +1710,6 @@ function GH.CazaVisual(dt)
 	end
 end
 
--- sale del control de caza (agarre, despegue clasico, modo clasico): el vuelo clasico retoma desde la orientacion real
 function GH.CazaPerder()
 	local z = GH.cz
 
@@ -1841,7 +1740,7 @@ function GH.CazaApagar()
 		f.vapor = false
 	end
 
-	z.speed = 0 -- GH.FovPaso retira el FOV extra con suavidad
+	z.speed = 0
 end
 
 function GH.CazaDestruir()
@@ -1919,7 +1818,6 @@ local function ActualizarFuerzas()
 
 		local vDash = dash.dir * VelocidadImpulso(k)
 
-		-- v11: durante el dash se puede mover hacia los lados (A/D respecto a la direccion del dash)
 		if conInput and GH.DASH_VEL_LATERAL > 0 and UserInputService:GetFocusedTextBox() == nil and not GH.CazaControl() then
 			local lado = Vector3.yAxis:Cross(dash.dir)
 
@@ -1938,11 +1836,8 @@ local function ActualizarFuerzas()
 			end
 		end
 
-		-- v12: se mantiene fresco el reloj del vuelo; si no, el primer frame tras el dash veia dt>0.25 y
-		-- reiniciaba rampa/deseo (arranque lento justo al terminar el dash)
 		vuelo.ult = ahora
 
-		-- v23: el modo caza sigue la velocidad del dash para continuar sin saltos al terminar
 		if GH.CazaControl() and GH.cz.sync then
 			GH.cz.vel = vDash
 			GH.cz.speed = vDash.Magnitude
@@ -1953,7 +1848,6 @@ local function ActualizarFuerzas()
 		return
 	end
 
-	-- v23: MODO CAZA
 	if GH.CazaControl() then
 		local vc, ac = GH.CazaVelocidad(masa)
 
@@ -1962,7 +1856,7 @@ local function ActualizarFuerzas()
 	end
 
 	local escribiendo = UserInputService:GetFocusedTextBox() ~= nil
-	local boost = false -- v12: mecanica de Shift eliminada (solo quedan los dash)
+	local boost = false
 	local mult = boost and VELOCIDAD_BOOST or 1
 
 	local ahora = tick()
@@ -1980,7 +1874,6 @@ local function ActualizarFuerzas()
 	local cam = workspace.CurrentCamera
 	local look = (cam and GH.DireccionMira(cam)) or rootPart.CFrame.LookVector
 
-	-- v12: las TECLAS se leen respecto a la camara (W = "hacia adelante" de tu pantalla)...
 	local camF = cam and AdelanteHorizontalCamara(cam) or Vector3.new(look.X, 0, look.Z)
 
 	camF = camF.Magnitude > 0.01 and camF.Unit or Vector3.zAxis
@@ -1990,8 +1883,6 @@ local function ActualizarFuerzas()
 	local f = conInput and moveDir:Dot(camF) or 0
 	local s = conInput and moveDir:Dot(camR) or 0
 
-	-- ...pero el MOVIMIENTO sale hacia donde apunta el CUERPO (mismo yaw e inclinacion que el gyro). Antes el
-	-- movimiento ignoraba el desplazamiento del cursor y la inclinacion real del cuerpo.
 	local plano
 
 	if GH.gyroYaw and GH.gyroYaw == GH.gyroYaw then
@@ -2017,7 +1908,6 @@ local function ActualizarFuerzas()
 		local pm2 = GH.pitchMov or GH.gyroPitch
 
 		if GH.INCLINAR_PITCH and pm2 and pm2 == pm2 then
-			-- inclinacion del cuerpo (v16: version rapida para el movimiento)
 			pitch = pm2
 		else
 			local pm = math.asin(math.clamp(look.Y, -1, 1))
@@ -2033,7 +1923,7 @@ local function ActualizarFuerzas()
 	local subir = not escribiendo and UserInputService:IsKeyDown(Enum.KeyCode.Space)
 	local bajar = not escribiendo
 		and (UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) or UserInputService:IsKeyDown(Enum.KeyCode.RightControl))
-	local megaUp = GH.megaUp.activo and subir -- v16: sin Space pulsado de verdad no hay mega subida
+	local megaUp = GH.megaUp.activo and subir
 		local vert = (subir and 1 or 0) - (bajar and 1 or 0)
 
 		if megaUp then
@@ -2046,10 +1936,6 @@ local function ActualizarFuerzas()
 	local vObj = Vector3.zero
 
 	if GH.MOVIMIENTO_FLY then
-		-- v10: movimiento igual que el de Fly. W/A/S/D + Space (+Y) + Ctrl (-Y) forman UN solo
-		-- vector de deseo normalizado; la velocidad lo sigue con suavizado exponencial (FLY_ACEL)
-		-- y al soltar todo se frena en seco (PARADA_INSTANTANEA). Los impulsos (dash, agarre,
-		-- ascenso de Space) se aplican aparte, mas abajo, igual que antes.
 		local mov = adelante * f + derecha * s + Vector3.new(0, vert, 0)
 		local tasa = megaUp and GH.FLY_ACEL.megaup or (boost and GH.FLY_ACEL.turbo or GH.FLY_ACEL.normal)
 		local suavizado = 1 - math.exp(-tasa * dt)
@@ -2066,17 +1952,12 @@ local function ActualizarFuerzas()
 			local alineado = rap > 1 and vel.Unit:Dot(vObj.Unit) or 1
 
 			if rap > vObj.Magnitude + 1 and alineado > 0.5 then
-				-- venia mas rapido (tras un impulso): el EXCESO de rapidez se recorta suave (sin frenazo), pero la
-				-- DIRECCION sigue tu mira al instante. Antes tambien la direccion cambiaba a ACEL_EXCESO_VELOCIDAD y
-				-- tardaba ~1 s en girar (seguias bajando aunque ya apuntaras arriba).
 				local dirNueva = vel.Unit:Lerp(vObj.Unit, suavizado)
 
 				dirNueva = dirNueva.Magnitude > 0.01 and dirNueva.Unit or vObj.Unit
 
 				nuevaVel = dirNueva * math.max(vObj.Magnitude, rap - ACEL_EXCESO_VELOCIDAD * dt)
 
-				-- v16: el exceso (inercia de un dash) solo se conserva en horizontal; el eje vertical sigue tu
-				-- objetivo. Si no, tras un dash salias disparado hacia arriba aunque no quisieras subir.
 				nuevaVel = Vector3.new(nuevaVel.X, vel.Y + (vObj.Y - vel.Y) * suavizado, nuevaVel.Z)
 				aUsada = nil
 			else
@@ -2893,7 +2774,6 @@ do
 		derecha = derecha.Magnitude < 0.01 and Vector3.xAxis or derecha.Unit
 		local mira = derecha:Cross(arriba).Unit
 
-		-- v19: las estelas se reciclan (antes: Part + SurfaceGui + ImageLabel nuevos cada 0.09 s durante el dash)
 		local e = table.remove(E.poolEstelas)
 		local parte, img
 
@@ -2941,7 +2821,6 @@ do
 			{ Position = pos + lejos * 5 }):Play()
 
 		task.delay(FADE + 0.05, function()
-			-- si la carpeta ya se destruyo, la parte tambien: el pcall falla y no se recicla
 			local ok = pcall(function()
 				parte.Parent = nil
 			end)
@@ -2956,9 +2835,6 @@ do
 
 	E.viento = { rayas = {}, fase = 0 }
 
-	-- v12: los hilos de viento nacen DENTRO de las partes reales del cuerpo (cabeza, manos, pies, torso...).
-	-- Antes eran partes sueltas en un anillo alrededor del personaje (con posicion tomada en otro momento del frame),
-	-- por eso no salian "perfectamente" del cuerpo. Un Trail dentro de la propia parte sigue al hueso exacto.
 	local PARTES_VIENTO = {
 		"Head", "LeftHand", "RightHand", "LeftFoot", "RightFoot", "UpperTorso", "LeftLowerArm", "RightLowerArm",
 		"LeftLowerLeg", "RightLowerLeg", "LowerTorso",
@@ -3195,8 +3071,6 @@ do
 		end
 	end
 
-	-- v11: efectos del mega turbo hacia arriba, adaptados de MegaUpEffects de Fly a la paleta de Gravity Paradox:
-	-- ondas sonicas apiladas que caen bajo el personaje, aura plana de aire, estelas verticales, destello y sonido.
 	E.subida = { activo = false, acc = 0 }
 
 	function E.DiscoPlano(pos, pos1, s0, s1, dur, imagen, color, alfa, rot)
@@ -3548,7 +3422,6 @@ local function ObtenerSuspension()
 end
 
 local function EstaSuspendido()
-	-- v16: tambien cuenta como "suspendido" mientras el juego controla/repara el personaje (GH.externo)
 	if GH.externo then return true end
 
 	local api = ObtenerSuspension()
@@ -3626,22 +3499,6 @@ local function BuscarObjetivoDebajo()
 	return objetivo
 end
 
--- =====================================================================
--- POSES DE VUELO  (sistema de animación de Fly.lua adaptado a Gravity Paradox)
---
---  * La activación (animVuelo / animReSalto / animDespertar) NO cambia.
---  * Cuando termina, se funde (crossfade) con las poses de Fly:
---      normal  -> estática + brazos al quedarse quieto, adelante / atrás /
---                 lateral (con pierna alternada) y subida con Space
---                 (espacio_prim -> espacio_sec a los 2 s)
---      turbo   -> Shift + moverse: turbo_pose + inclinación de 25°
---      mega    -> dash adelante / agarre: mega_pose + mega_base + 45°
---      dash    -> Q + S/A/D: animación sq / dq (x3 de velocidad)
---  * Sin la animación 313762630 (levitación / volado) y sin combo de golpes.
---  * Todas las transiciones son fundidos: pistas con fade y el RootJoint.C0
---    (altura / inclinación) se suaviza cada frame.
--- =====================================================================
-
 local POSE_IDS = {
 	estatica = "rbxassetid://97171309",
 	brazos = "rbxassetid://159223413",
@@ -3657,7 +3514,6 @@ local POSE_IDS = {
 	sq_anim = "rbxassetid://82718659527221",
 	dq_anim = "rbxassetid://93831708296422",
 	bloqueo = "rbxassetid://107456513",
-	-- v22: pose base de "volado" (la misma que Fly mantiene siempre activa bajo los dash sq/dq). Solo se usa durante el dash.
 	levitacion = "rbxassetid://313762630",
 }
 
@@ -3772,7 +3628,6 @@ local function PTrack(id, prioridad, looped)
 	return t
 end
 
--- v7: pistas que NO son de Gravity Paradox (animaciones del juego, emotes, combate...) se apagan mientras vuelas
 local function PEsPropia(t)
 	if t == animVuelo or t == animReSalto or t == animImpacto or t == animDespertar then
 		return true
@@ -4047,7 +3902,7 @@ local function PScrub(dt)
 		if not lt.init then
 			lt.init = true
 			lt.pos = lt.objetivo
-			lt.escrita = nil -- la pista se relanzo: hay que escribir la posicion de nuevo
+			lt.escrita = nil
 		end
 
 		if T.lat.Speed ~= 0 then
@@ -4327,7 +4182,6 @@ local function PC0Paso(dt, modo)
 
 		obj = o * CFrame.new(0, y, 0) * CFrame.Angles(math.rad(POSE_M.INCLINACION_GRADOS * P.signo), 0, 0)
 	elseif modo == "megaup" then
-		-- v11: mega turbo hacia arriba (como Fly): brazos arriba (espacio_sec congelada) y cuerpo recto, levitando
 		local y = POSE_M.COMPENSACION_ALTURA + math.sin(tick() * POSE_M.FRECUENCIA_LEVITACION) * (POSE_M.AMPLITUD_LEVITACION * 0.5)
 
 		obj = o * CFrame.new(0, y, 0)
@@ -4340,7 +4194,6 @@ local function PC0Paso(dt, modo)
 	local actual = rj.C0
 	local nuevo = actual:Lerp(obj, k)
 
-	-- v16: no se reescribe el joint cada frame cuando ya convergio (escribir C0 fuerza recalcular el rig)
 	if (nuevo.Position - actual.Position).Magnitude > 1e-4 or nuevo.LookVector:Dot(actual.LookVector) < 0.999999 then
 		rj.C0 = nuevo
 	end
@@ -4363,8 +4216,6 @@ function Pose.BuscarJoint()
 	if rj and rj:IsA("Motor6D") then
 		P.joint = rj
 
-		-- El C0 original se guarda FUERA de esta instancia: si el script se recarga con la pose de vuelo puesta,
-		-- leer rj.C0 daria el valor ya elevado y el personaje quedaria flotando para siempre
 		local guardado = ENV.AFO_GP_C0_ORIGINAL
 
 		if not guardado or guardado.joint ~= rj then
@@ -4525,7 +4376,6 @@ function Pose.Entrar()
 		end)
 	end
 
-	-- v10: las poses de vuelo entran con fundido (sin salto desde la animacion de suelo / caida)
 	PMarcarFundido(GH.FADE_ENTRADA)
 end
 
@@ -4656,8 +4506,6 @@ function Pose.DashAnim(tipo)
 	PPararNormal(GH.FADE_DASH)
 	PParar(T.tp, GH.FADE_DASH)
 
-	-- v22: igual que Fly (playDashAnim deja la levitacion sonando): las pistas sq/dq no cubren todo el cuerpo, y sin una
-	-- pose base debajo el resto del cuerpo se quedaba rigido durante el dash
 	if T.lev then
 		pcall(function()
 			if not T.lev.IsPlaying then
@@ -4679,7 +4527,6 @@ function Pose.DashAnim(tipo)
 	GH.SuavizarFinal(t, GH.FADE_FIN_ANIM)
 end
 
--- v20: BLOQUEO (F). Solo en el modo normal de vuelo (no durante dash, agarre, mega subida, aplastar ni activacion).
 function Pose.PuedeBloquear()
 	return GH.BLOQ.ACTIVO and P.cargado and P.activo and P.modo == "normal"
 		and not P.pausaDash and not P.actTrack and not GH.megaUp.activo
@@ -4691,7 +4538,6 @@ function Pose.IniciarBloqueo()
 
 	if b.activo or not t or not Pose.PuedeBloquear() then return end
 
-	-- como Fly (stopArmAnimation): los brazos de reposo se apagan y no vuelven mientras bloqueas
 	PParar(P.t.bra, POSE_N.TIEMPO_TRANSICION)
 	P.brazosOn = false
 	P.quieto = 0
@@ -4717,7 +4563,6 @@ function Pose.DetenerBloqueo(fade)
 
 	b.activo = false
 
-	-- al volver al movimiento normal se reevalua la pose de teclas desde cero
 	P.sigAplicada = nil
 	P.sigVista = nil
 	P.quieto = 0
@@ -4736,7 +4581,6 @@ function Pose.PasoBloqueo()
 
 	if not b.activo then return end
 
-	-- F soltada sin que llegara InputEnded (ventana sin foco, etc.) o pista detenida por otro sistema
 	if not t or not t.IsPlaying or not UserInputService:IsKeyDown(GH.TECLA_BLOQUEO) then
 		Pose.DetenerBloqueo(0)
 
@@ -4846,12 +4690,8 @@ function Pose.Actualizar(dt)
 		kd = UserInputService:IsKeyDown(Enum.KeyCode.D)
 	end
 
-	
-	local shift = false -- v12: mecanica de Shift eliminada
+	local shift = false
 
-	-- v16: dash lateral = la pose lateral normal (izq/der) mantenida mientras dura el dash. Se fuerzan las teclas de la pose
-	-- (solo A o solo D) y el resto del sistema de poses actua como si las mantuvieras. Un dash delantero (modo mega) o
-	-- trasero (DashAnim) la interrumpe solo, porque cambian el modo / detienen las pistas normales.
 	if mega.activo and mega.agarre == nil and ahora < dash.fin and (dash.tipo == "izq" or dash.tipo == "der") then
 		kw, ks = false, false
 		ka = dash.tipo == "izq"
@@ -4908,7 +4748,6 @@ function Pose.Actualizar(dt)
 	if not P.pausaDash then
 		if modo == "normal" then
 			if P.bloq.activo then
-				-- bloqueando: la pista de bloqueo manda (como Fly, que no reevalua el movimiento mientras bloqueas)
 				Pose.PasoBloqueo()
 				PScrub(dt)
 			else
@@ -6267,7 +6106,6 @@ local function RevisarImpactoSuelo(dt)
 	local velocidad = math.clamp((-vel.Y + 0.3 * velH) * IMPACTO_ESCALA_VEL, 22, 150)
 	local altura = math.max(ALTURA_MIN_EPICA + 1, rootPart.Position.Y - suelo.Y)
 
-	-- v11: el vuelo NO se apaga solo: se corta el impulso y queda el efecto de impacto
 	if not GH.AUTO_ATERRIZAR then
 		local yInicio = dash.y0 or rootPart.Position.Y
 
@@ -6275,8 +6113,6 @@ local function RevisarImpactoSuelo(dt)
 
 		rootPart.AssemblyLinearVelocity = Vector3.new(vel.X, 0, vel.Z)
 
-		-- v12: efecto visual de la caida epica de v5 (polvo, onda, crater, sonido), SIN animacion y sin tocar el vuelo.
-		-- La intensidad crece con lo que bajaste en la picada (como en v5: altura * 0.5).
 		local caida = math.clamp(yInicio - suelo.Y, 0, ALTURA_CAIDA_MAX)
 
 		EfectosAterrizaje(suelo + Vector3.new(0, 0.05, 0), math.clamp(math.max(velocidad, caida * 0.5), 22, 150))
@@ -6362,7 +6198,6 @@ function IniciarDash(tipo)
 
 	local ahora = tick()
 
-	-- v16: un dash lateral en curso se puede interrumpir YA con un dash delantero o trasero (sin esperar el enfriamiento)
 	local interrumpeLateral = mega.activo and (dash.tipo == "izq" or dash.tipo == "der")
 		and (tipo == "adelante" or tipo == "atras") and ahora < dash.fin
 
@@ -6399,7 +6234,6 @@ function IniciarDash(tipo)
 	dash.y0 = rootPart.Position.Y
 	dash.ult = ahora
 	dash.dur = math.max(duracion, 0.2)
-	-- v12: velocidad de salida DINAMICA. Nunca queda por debajo de la velocidad de crucero actual ni de una fraccion de la velocidad de entrada, asi el dash no termina mas lento que volar.
 	local crucero = VELOCIDAD_VUELO
 	local entrada = rootPart.AssemblyLinearVelocity.Magnitude
 	local vSalida = math.max(
@@ -6408,7 +6242,6 @@ function IniciarDash(tipo)
 		entrada * GH.FACTOR_SALIDA_ENTRADA
 	)
 
-	-- limite: no superar la velocidad media del dash (si no, la curva no tiene solucion con esa distancia)
 	vSalida = math.min(vSalida * GH.POTENCIA_DASH, distancia / dash.dur * 0.95)
 
 	dash.v0, dash.c = ResolverImpulso(distancia, dash.dur, vSalida)
@@ -6700,12 +6533,9 @@ function GH.FinMegaSubida()
 	end
 end
 
--- v11: con el vuelo activo, mantener Space sube (como en Fly); pasado TIEMPO_MEGA_SUBIDA se activa el
--- mega turbo hacia arriba mientras Space siga pulsado. No hay salto ni impulso al pulsar Space.
 function GH.PasoMegaSubida(dt)
 	local mu = GH.megaUp
 
-	
 	local libre = isFloating and isHoldingSpace and not isSlamming
 		and not mega.activo and mega.agarre == nil
 		and UserInputService:GetFocusedTextBox() == nil
@@ -6761,9 +6591,6 @@ local function ActivarAntigravedad(estilo)
 	FX.Cancelar()
 
 	if estilo == "fly" then
-		-- v10: activacion igual que enableFlight de Fly: queda flotando donde esta, sin impulso de
-		-- despegue ni animacion de arranque (la pose de vuelo entra con fundido). Mantener Space
-		-- sigue usando el despegue de Gravity Paradox (mas abajo).
 		GH.despegado = not GH.EstaEnElSuelo()
 		ascenso.dur = 0
 
@@ -6830,7 +6657,6 @@ local function DesactivarVuelo(frenar)
 	end
 
 	if frenar and rootPart then
-		-- v10: igual que disableFlight de Fly: unos frames frenando X/Z para no salir disparado
 		local raiz = rootPart
 		local frames = 0
 		local conexion
@@ -6853,8 +6679,6 @@ local function DesactivarVuelo(frenar)
 	end
 end
 
--- v12: al apagar el vuelo con la tecla a ALTURA_CAIDA_EPICA_APAGAR studs o mas del suelo, en vez de caer normal se
--- ejecuta la caida epica de v5 (lineas de caida + descenso al suelo + aterrizaje epico). Devuelve true si la ejecuto.
 function GH.CaidaEpicaAlApagar()
 	if GH.ALTURA_CAIDA_EPICA_APAGAR <= 0 then return false end
 	if isSlamming or not isFloating or not (rootPart and humanoid and character) or not _isActive then return false end
@@ -6892,7 +6716,6 @@ function GH.CaidaEpicaAlApagar()
 	pcall(FX.CaidaMega, rootPart.Position, suelo, altura)
 
 	if not CaidaEpica(altura, suelo) then
-		-- sin caida epica: cae normal
 		isSlamming = false
 
 		pcall(function()
@@ -6914,7 +6737,6 @@ local function AlternarVuelo()
 				DesactivarVuelo(true)
 			end
 		else
-			-- v12: desde 45 studs o mas -> caida epica; si no, apagar directo (v10, como Fly)
 			if not GH.CaidaEpicaAlApagar() then
 				DesactivarVuelo(true)
 			end
@@ -6928,17 +6750,6 @@ local function AlternarVuelo()
 	end
 end
 
--- =====================================================================
--- v16: GUARDIAN DE INTEGRIDAD. El sistema de vuelo no tenia forma de saber cuando el juego toma el control del
--- personaje (animacion de kill/agarre, joints rotos o reconstruidos, personaje anclado, sentado, pegado a otro
--- jugador...). Seguia empujando con LinearVelocity/AlignOrientation y reescribiendo el CFrame (anti-volteo) mientras
--- el juego lo movia, y despues reanudaba con joints/pistas/estado viejos: el personaje se volvia loco.
--- Ahora:
---   1) cada INTEGRIDAD_INTERVALO se comprueba que el personaje este completo y bajo tu control;
---   2) si no lo esta, el vuelo CEDE el control (fuerzas, gyro y poses apagados, sin tocar CFrame ni velocidad);
---   3) solo cuando el personaje lleva REPARACION_ESTABLE segundos integro se hace una REPARACION COMPLETA:
---      referencias, animaciones, poses, fuerzas, estado del humanoide y suavizados se reconstruyen y se reanuda.
--- =====================================================================
 GH.externo = false
 GH.INTEGRIDAD_INTERVALO = 0.2
 GH.REPARACION_ESTABLE = 0.35
@@ -6959,7 +6770,6 @@ function GH.RegistrarJoints()
 	GH.guard.joints = lista
 end
 
--- devuelve nil si todo esta bien, o el motivo por el que el personaje no esta integro / bajo control
 function GH.Integridad()
 	if not (character and character.Parent and humanoid and humanoid.Parent == character
 		and rootPart and rootPart.Parent == character) then
@@ -6981,7 +6791,6 @@ function GH.Integridad()
 
 	if humanoid:FindFirstChildOfClass("Animator") ~= animator then return "animator" end
 
-	-- joints: todos los Motor6D del rig deben existir y seguir uniendo partes del personaje
 	local joints = GH.guard.joints
 
 	if not joints then
@@ -7006,8 +6815,6 @@ function GH.Integridad()
 		end
 	end
 
-	-- pegado a otro personaje (agarre / animacion de kill del juego). v19: recorre el ensamble entero, asi que
-	-- solo se revisa una de cada 3 comprobaciones (~0.6 s)
 	GH.guard.nUnido = (GH.guard.nUnido or 0) + 1
 
 	if GH.guard.nUnido % 3 == 0 then
@@ -7022,7 +6829,6 @@ function GH.Integridad()
 		end
 	end
 
-	-- el juego reactivo los estados de suelo: se vuelven a bloquear
 	if humanoid:GetStateEnabled(Enum.HumanoidStateType.Running) then
 		BloquearEstadosSuelo()
 	end
@@ -7030,7 +6836,6 @@ function GH.Integridad()
 	return nil
 end
 
--- Resincroniza solo los suavizados (teletransporte): sin reconstruir nada
 function GH.ResetSuavizados()
 	GH.cz.sync = false
 	vuelo.wish = Vector3.zero
@@ -7049,7 +6854,6 @@ function GH.ResetSuavizados()
 	end
 end
 
--- REPARACION COMPLETA. Devuelve true si el vuelo pudo reanudarse.
 function GH.Reparar()
 	local g = GH.guard
 
@@ -7069,7 +6873,6 @@ function GH.Reparar()
 	humanoid, rootPart = hum, raiz
 	animator = hum:FindFirstChildOfClass("Animator")
 
-	-- impulsos y estados internos viejos
 	if mega.agarre then SoltarAgarre() end
 	if mega.activo then TerminarMega() end
 
@@ -7080,7 +6883,6 @@ function GH.Reparar()
 	GH.FinMegaSubida()
 	FX.Cancelar()
 
-	-- animaciones y poses: se descartan las viejas (restaura el C0 del joint si seguia vivo) y se cargan de cero
 	local viejas = { animVuelo, animReSalto, animImpacto, animDespertar }
 
 	for i = 1, 4 do
@@ -7103,7 +6905,6 @@ function GH.Reparar()
 		Pose.Cargar()
 	end
 
-	-- fuerzas nuevas (attachments, LinearVelocity, VectorForce y gyro)
 	estadosPrevios = {}
 	CrearFuerzas()
 	GH.ResetSuavizados()
@@ -7134,14 +6935,12 @@ function GH.Guardian(dt)
 		return
 	end
 
-	-- el modo 4D mueve a proposito el personaje real lejos (usa un clon): no es una intervencion del juego
 	if V4D.Activo() then
 		g.ultPos = nil
 
 		return
 	end
 
-	-- teletransporte (el juego reposiciono al personaje): se resincronizan los suavizados y se anula el giro
 	if not GH.externo and rootPart and rootPart.Parent and mega.agarre == nil then
 		local pos = rootPart.Position
 
@@ -7189,8 +6988,6 @@ function GH.Guardian(dt)
 	end
 end
 
--- FOV: un unico dueno. Se guarda el FOV original al empezar el efecto y siempre se escribe original + extra
--- (nunca se suma sobre lo ya sumado). Corre cada frame, asi que se retira en cuanto dejas de ir rapido.
 function GH.FovSoltar()
 	local z = GH.cz
 
@@ -7220,7 +7017,7 @@ function GH.FovPaso(dt)
 		z.fovBase, z.fovCam = cam.FieldOfView, cam
 	end
 
-	local rapidez = meta > extra and C.FOV_RATE or C.FOV_RATE * 2 -- se va mas rapido de lo que entra
+	local rapidez = meta > extra and C.FOV_RATE or C.FOV_RATE * 2
 
 	extra += (meta - extra) * (1 - math.exp(-rapidez * math.clamp(dt, 1 / 240, 0.1)))
 
@@ -7230,14 +7027,11 @@ function GH.FovPaso(dt)
 	cam.FieldOfView = z.fovBase + extra
 end
 
--- SALIDA DEL VUELO: el cuerpo tiene que quedar como antes de volar. Solo actua cuando ya NO vuelas.
 local function CuerpoLibre()
 	return humanoid and humanoid.Parent and humanoid.Health > 0 and rootPart and rootPart.Parent
 		and not (rootPart.Anchored or humanoid.PlatformStand or humanoid.Sit or GH.externo)
 end
 
--- El vuelo dejaba la raiz inclinada/alabeada (y girando): al pisar, el Humanoid se enderezaba a trompicones
--- y resbalabas de lado. Se conserva el giro, se quita la inclinacion y el giro residual.
 function GH.Enderezar()
 	if not CuerpoLibre() then return end
 
@@ -7265,7 +7059,6 @@ function GH.PasoSalida()
 		GH.Enderezar()
 	end
 
-	-- un instante despues (cuando termino el fundido de la pose) se comprueba que nada quedo cambiado
 	if not GH.salida or tick() - GH.salida < 0.8 then return end
 
 	GH.salida = nil
@@ -7274,7 +7067,6 @@ function GH.PasoSalida()
 
 	GH.GiroApagar()
 
-	-- RootJoint en su sitio (desplazado mueve el centro de masa), salvo que otro script lo este usando
 	local guardado = ENV.AFO_GP_C0_ORIGINAL
 	local ghost = character and character:FindFirstChild("DodgeAnim_Ghost")
 
@@ -7290,7 +7082,6 @@ function M.Start(Keys)
 	end
 
 	if _isActive then return end
-	-- Solo una instancia a la vez: la anterior se detiene (restaura el joint y sus conexiones)
 	local anterior = ENV.AFO_GP_INSTANCIA
 
 	if anterior and anterior ~= M then
@@ -7373,8 +7164,6 @@ function M.Start(Keys)
 			GH.CazaToque(kc)
 			isHoldingSpace = true
 
-			-- v11: con el vuelo activo Space ya NO da un salto: se mantiene para subir y, pasado
-			-- TIEMPO_MEGA_SUBIDA, se activa el mega turbo hacia arriba (como en Fly)
 			GH.FinMegaSubida()
 
 			if EstaSuspendido() and not GH.externo then
@@ -7446,12 +7235,10 @@ function M.Start(Keys)
 
 		GH.slamPrev = isSlamming
 
-
 		if _isActive then
 			RastrearAterrizaje()
 			MegaPaso(dt)
 		end
-
 
 		Pose.Actualizar(dt)
 
@@ -7459,7 +7246,6 @@ function M.Start(Keys)
 			return
 		end
 
-		-- v16: Space "atascado" (se solto con la ventana sin foco, etc.): disparaba la mega subida sin pulsar nada
 		if isHoldingSpace and not UserInputService:IsKeyDown(Enum.KeyCode.Space) then
 			GH.FinMegaSubida()
 			isHoldingSpace = false
@@ -7490,7 +7276,6 @@ function M.Start(Keys)
 			return
 		end
 
-		-- aterrizaje automatico (v11: DESACTIVADO por defecto: el vuelo SOLO se apaga con la tecla de vuelo)
 		if isFloating and GH.AUTO_ATERRIZAR then
 			if not GH.despegado and not GH.EstaEnElSuelo() then
 				GH.despegado = true
@@ -7508,7 +7293,6 @@ function M.Start(Keys)
 			end
 		end
 
-		-- mantener Space: carga el efecto y activa el vuelo al cumplir el tiempo
 		if isHoldingSpace then
 			if not isFloating then
 				GH.holdTimer += dt
@@ -7618,16 +7402,7 @@ function M.IsActive()
 	return _isActive
 end
 
--- =====================================================================
--- v26: COMBATE AEREO
---   Sin teclas       : clavado en el aire como una piedra
---   W / S / A / D    : moverte. Con lock, W va directo al objetivo y se detiene a distancia de golpe
---   Space / Ctrl     : subir / bajar.  Mantener Space = mega turbo hacia arriba
---   Doble A / D      : dash lateral dirigible (con lock: rodea al rival)
---   Doble W          : postcombustion
--- =====================================================================
 ;(function()
-	-- al inclinarte, el Humanoid entraba en FallingDown y el guardian apagaba la antigravedad
 	table.insert(estadosVuelo, Enum.HumanoidStateType.FallingDown)
 
 	local integridadBase = GH.Integridad
@@ -7648,13 +7423,13 @@ end
 	end
 
 	local S = {
-		VEL_TOQUE = 120,          -- velocidad al empezar a pulsar
-		VEL_COMBATE = 210,        -- velocidad manteniendo la tecla
+		VEL_TOQUE = 120,
+		VEL_COMBATE = 210,
 		VEL_POSTCOMB = 380,
-		ARRANQUE = 0.06,          -- segundos hasta la velocidad completa
-		ZONA_MUERTA_PITCH = 28,   -- grados: mirar arriba/abajo menos que esto NO te mueve en vertical
-		DIST_GOLPE = 4.5,         -- con lock, W se detiene a esta distancia
-		ALCANCE_LOCK = 200,       -- maniobras y orientacion sobre el objetivo hasta esta distancia
+		ARRANQUE = 0.06,
+		ZONA_MUERTA_PITCH = 28,
+		DIST_GOLPE = 4.5,
+		ALCANCE_LOCK = 200,
 		GIRO = 45,
 		MANIOBRA_DUR = 0.18,
 		MANIOBRA_ENFRIAR = 0.35,
@@ -7689,7 +7464,6 @@ end
 		return nil
 	end
 
-	-- "adelante" y "derecha" de combate. Con lock = hacia el rival. Sin lock = mira con zona muerta vertical
 	local function ejes()
 		local aim = GH.DireccionMira() or rootPart.CFrame.LookVector
 		local plano = horizontal(aim, GH.yawSuave or Vector3.zAxis)
@@ -7722,7 +7496,7 @@ end
 		if tipo == "adelante" then return fwd end
 		if tipo == "atras" then return -fwd end
 
-		return tipo == "izq" and -derecha or derecha -- laterales siempre 100 % horizontales
+		return tipo == "izq" and -derecha or derecha
 	end
 
 	local function teclasDir()
@@ -7732,8 +7506,8 @@ end
 	end
 
 	GH.DashGuiado = function(tipo)
-		local base = GH.DirDash(tipo) -- sigue la camara (o al rival con lock) en cada frame
-		local d = base * 0.6 + teclasDir() -- tus teclas mandan: curvar, subir, bajar o invertir
+		local base = GH.DirDash(tipo)
+		local d = base * 0.6 + teclasDir()
 
 		return d.Magnitude > 0.05 and d.Unit or base
 	end
@@ -7764,7 +7538,7 @@ end
 		local ahora = tick()
 		local dt = math.clamp(ahora - ult, 1 / 240, 1 / 30)
 
-		if ahora - ult > 0.1 then -- veniamos de un dash, agarre, etc.
+		if ahora - ult > 0.1 then
 			tEntrada = nil
 			if maniobra and ahora - maniobra.t0 > S.MANIOBRA_DUR then maniobra = nil end
 		end
@@ -7809,11 +7583,9 @@ end
 				else
 					v = dir.Unit * rap
 
-					-- no atravesar al rival al llegar
 					if t and frente > 0 then v = v.Unit * math.min(rap, (dist - S.DIST_GOLPE) / dt * 0.5 + 20) end
 				end
 			else
-				-- sin teclas: velocidad cero y nada mas. No se guarda ningun punto, asi nada puede "devolverte" a el
 				if tEntrada then
 					tEntrada = nil
 					rootPart.AssemblyLinearVelocity = Vector3.zero
@@ -7828,7 +7600,6 @@ end
 		return v, ACEL_DASH
 	end
 
-	-- orientacion por yaw y pitch separados: el cuerpo nunca puede voltearse ni hacer piruetas
 	local function envolverRoll(actual, meta, dt)
 		return actual + ((meta - actual + math.pi) % (2 * math.pi) - math.pi) * (1 - math.exp(-20 * dt))
 	end
@@ -7893,33 +7664,24 @@ end
 	end
 end)()
 
--- v29: la camara es 100 % la de Roblox. Suelta la camara 360 si una version anterior la dejo enganchada
 pcall(function() RunService:UnbindFromRenderStep("AFO_Camara360") end)
 
--- =====================================================================
--- v31: MIRADA VERTICAL 360 en vuelo.
--- El giro lo sigue leyendo ROBLOX (clic derecho, shift-lock, tactil, mando, tu sensibilidad). Cada frame se le
--- entrega una camara nivelada, se mide cuanto la giro y ese giro se acumula sin limite vertical.
--- Sin lock. Si quedas boca abajo y sueltas, el horizonte se endereza suave mirando al mismo sitio.
--- B = activar / desactivar la camara 360.
--- =====================================================================
 ;(function()
 	local C = {
 		TECLA = Enum.KeyCode.B,
-		ENDEREZAR = true,     -- false = puedes quedarte boca abajo
-		ESPERA = 0.6,         -- segundos quieto antes de enderezar
-		SUAVE = 6,            -- rapidez del enderezado (menor = mas suave)
+		ENDEREZAR = true,
+		ESPERA = 0.6,
+		SUAVE = 6,
 	}
 
 	local activa = true
 	local yaw, pitch, roll, quieto = 0, 0, 0, 0
-	local base = nil -- yaw de la camara nivelada que se le entrego a Roblox este frame
+	local base = nil
 
 	local function envolver(a)
 		return (a + math.pi) % (2 * math.pi) - math.pi
 	end
 
-	-- solo un lock a tu alcance quita la 360 (antes cualquier lock, aunque estuviera lejisimos)
 	local function lockCerca()
 		local t = rootPart and ObtenerObjetivoLock()
 
@@ -7950,7 +7712,6 @@ pcall(function() RunService:UnbindFromRenderStep("AFO_Camara360") end)
 		cam.CFrame = rot + (foco - rot.LookVector * dist)
 	end
 
-	-- ANTES de la camara de Roblox: se le da una vista nivelada
 	local function antes()
 		local cam = workspace.CurrentCamera
 
@@ -7959,7 +7720,6 @@ pcall(function() RunService:UnbindFromRenderStep("AFO_Camara360") end)
 			return
 		end
 
-		-- un valor no finito dejaba la 360 muerta para siempre: se vuelve a enganchar
 		if GH.camLibre and (yaw ~= yaw or pitch ~= pitch or roll ~= roll) then GH.camLibre = nil end
 
 		if not GH.camLibre then
@@ -7976,7 +7736,6 @@ pcall(function() RunService:UnbindFromRenderStep("AFO_Camara360") end)
 		cam.CFrame = rot + (foco - rot.LookVector * dist)
 	end
 
-	-- DESPUES: lo que Roblox haya girado es tu movimiento
 	local function despues(dt)
 		local cam = workspace.CurrentCamera
 		if not (base and permitida(cam)) then return end
@@ -7989,7 +7748,6 @@ pcall(function() RunService:UnbindFromRenderStep("AFO_Camara360") end)
 		if math.abs(dp) < 1e-4 then dp = 0 end
 		if math.abs(dy) < 1e-4 then dy = 0 end
 
-		-- boca abajo, izquierda/derecha de la pantalla es el giro contrario
 		yaw = envolver(yaw + dy * (math.cos(pitch) < 0 and -1 or 1))
 		pitch = envolver(pitch + dp)
 
@@ -7997,7 +7755,6 @@ pcall(function() RunService:UnbindFromRenderStep("AFO_Camara360") end)
 		quieto = moviendo and 0 or quieto + dt
 
 		if C.ENDEREZAR and quieto > C.ESPERA and math.cos(pitch) < -0.05 then
-			-- misma vista descrita "de pie" con giro de 180; despues ese giro vuelve a 0 suavemente
 			yaw, pitch, roll = envolver(yaw + math.pi), envolver(math.pi - pitch), envolver(roll + math.pi)
 		end
 
@@ -8046,7 +7803,6 @@ pcall(function() RunService:UnbindFromRenderStep("AFO_Camara360") end)
 
 			activa = not activa
 
-			-- aviso: una pulsacion de B sin querer la apagaba sin que se notara
 			pcall(function()
 				game:GetService("StarterGui"):SetCore("SendNotification", {
 					Title = "Gravity Paradox",
