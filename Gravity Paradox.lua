@@ -8469,9 +8469,10 @@ pcall(function() RunService:UnbindFromRenderStep("AFO_Camara360") end)
 		return (a + math.pi) % (2 * math.pi) - math.pi
 	end
 
-	-- La 360 y el Lock conviven por turnos: 360 (Camera+1), Lock (Camera+2) y sincronizar (Camera+3),
-	-- que deja a la 360 exactamente donde apuntó el Lock para que no vuelva a tirar hacia otro lado.
+	-- La 360, el Lock y SoftAim conviven por turnos: 360 (Camera+1), Lock (Camera+2), SoftAim (Camera+3)
+	-- y sincronizar (Camera+4), que deja a la 360 donde apuntaron para que no vuelva a tirar hacia otro lado.
 	local rollPrevio, residual = 0, nil
+	local escrito = nil -- hacia dónde dejó mirando la 360 la cámara en este frame
 
 	local function hayLock()
 		local v = character and character:FindFirstChild("AFO_LockActive")
@@ -8530,6 +8531,8 @@ pcall(function() RunService:UnbindFromRenderStep("AFO_Camara360") end)
 	end
 
 	local function despues(dt)
+		escrito = nil
+
 		local cam = workspace.CurrentCamera
 		if not (base and permitida(cam)) then return end
 
@@ -8564,13 +8567,16 @@ pcall(function() RunService:UnbindFromRenderStep("AFO_Camara360") end)
 		rollPrevio = envolver(math.cos(pitch) < 0 and roll + math.pi or roll)
 
 		cam.CFrame = rot + (foco - rot.LookVector * dist)
+		escrito = cam.CFrame.LookVector
 		GH.camLibre.yaw, GH.camLibre.pitch, GH.camLibre.roll = yaw, pitch, roll
 	end
 
 	local function sincronizar(dt)
 		local cam = workspace.CurrentCamera
 
-		if not (GH.camLibre and permitida(cam) and hayLock()) then
+		-- con Lock fijado, o si alguien más (SoftAim) movió la cámara después de la 360
+		if not (GH.camLibre and permitida(cam)
+			and (hayLock() or (escrito and (cam.CFrame.LookVector - escrito).Magnitude > 1e-5))) then
 			residual = nil
 			return
 		end
@@ -8634,7 +8640,7 @@ pcall(function() RunService:UnbindFromRenderStep("AFO_Camara360") end)
 
 		RunService:BindToRenderStep("AFO_Mirada360Antes", Enum.RenderPriority.Camera.Value - 1, antes)
 		RunService:BindToRenderStep("AFO_Mirada360Despues", Enum.RenderPriority.Camera.Value + 1, despues)
-		RunService:BindToRenderStep("AFO_Mirada360Sincronizar", Enum.RenderPriority.Camera.Value + 3, sincronizar)
+		RunService:BindToRenderStep("AFO_Mirada360Sincronizar", Enum.RenderPriority.Camera.Value + 4, sincronizar)
 	end
 
 	M.Stop = function()
@@ -9150,7 +9156,7 @@ end)()
 		if yaEstaba then return end
 
 		pcall(RunService.UnbindFromRenderStep, RunService, PASO)
-		RunService:BindToRenderStep(PASO, Enum.RenderPriority.Camera.Value + 4, paso)
+		RunService:BindToRenderStep(PASO, Enum.RenderPriority.Camera.Value + 5, paso)
 	end
 
 	M.Stop = function()
