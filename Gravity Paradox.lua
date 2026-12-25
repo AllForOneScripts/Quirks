@@ -125,16 +125,14 @@ local AGARRE_DISTANCIA = 14
 local AGARRE_ANTICIPACION = 0.05
 local AGARRE_TOLERANCIA = 12
 local AGARRE_DURACION = 0.2
-local AGARRE_DISTANCIA_ATRAS = 2.8
-local AGARRE_ALTURA = 0
+local AGARRE_ALTURA = 6 -- studs sobre el centro del rival a los que apareces
 local AGARRE_SOLTAR_RETROCEDER = true
 local AGARRE_MARGEN_VACIO = 80
 local AGARRE_MAX_TOTAL = 1.6
-local AGARRE_CAIDA_DISPARO = 20
 local AGARRE_CAIDA_ATERRIZA = 4
-local AGARRE_CAIDA_CABEZA_TIEMPO = 0.22
 local AGARRE_CAIDA_VEL_CABEZA = -20
 local AGARRE_CAIDA_VEL_SUELTA = -140
+local AGARRE_CAIDA_MAX_TIEMPO = 0.25 -- al bajar sobre su cabeza, suelta aunque sigas apoyado en él
 local AGARRE_ALCANCE_VERTICAL = 3
 local AGARRE_MARGEN_SUELO = 0.75
 local AGARRE_AJUSTE_CABEZA = -3.5
@@ -718,8 +716,10 @@ local AJUSTES = {
 			get = function() return AGARRE_ACTIVO end, set = function(v) AGARRE_ACTIVO = v end },
 	{ id = "AGARRE_DISTANCIA", nombre = "Distancia 'cerca' del agarre (studs)", tipo = "number", min = 2, max = 80,
 			get = function() return AGARRE_DISTANCIA end, set = function(v) AGARRE_DISTANCIA = v end },
-	{ id = "AGARRE_DURACION", nombre = "Duración del agarre (s)", tipo = "number", min = 0.05, max = 2,
+	{ id = "AGARRE_DURACION", nombre = "Agarre: tiempo sobre su cabeza antes de caer (s)", tipo = "number", min = 0.05, max = 2,
 			get = function() return AGARRE_DURACION end, set = function(v) AGARRE_DURACION = v end },
+	{ id = "AGARRE_ALTURA", nombre = "Agarre: altura de aparición sobre el rival (studs)", tipo = "number", min = 3, max = 15,
+			get = function() return AGARRE_ALTURA end, set = function(v) AGARRE_ALTURA = v end },
 	{ id = "ALFA_MAX", nombre = "Opacidad de efectos", tipo = "number", min = 0.05, max = 1,
 		get = function() return ALFA_MAX end, set = function(v) ALFA_MAX = v end },
 }
@@ -6627,9 +6627,8 @@ local function IniciarAgarre(troot)
 		t0 = ahora,
 		root = troot,
 		vel = troot.AssemblyLinearVelocity,
-		caida = rootPart.Position.Y - troot.Position.Y >= AGARRE_CAIDA_DISPARO,
 		fase = "cabeza",
-		cabezaHasta = ahora + AGARRE_CAIDA_CABEZA_TIEMPO,
+		cabezaHasta = ahora + AGARRE_DURACION,
 		tSuelta = 0,
 		params = params,
 	}
@@ -6672,7 +6671,7 @@ local function RevisarAgarre(dt)
 	return true
 end
 
-GH.PEGADO_DISTANCIA = 60
+GH.PEGADO_DISTANCIA = 120
 
 -- Passive Bang mueve el cuerpo mientras está enganchado: el agarre de aquí no compite con él
 function GH.PassiveBangActivo()
@@ -6776,56 +6775,43 @@ local function PasoAgarre(dt)
 	local nuevaPos
 	local velObj
 
-	if ag.caida then
-		if ag.fase == "cabeza" and ahora >= ag.cabezaHasta then
-			ag.fase = "suelta"
-			ag.tSuelta = ahora
+	-- siempre apareces encima del rival y bajas sobre él: lo tocas antes que al suelo
+	if ag.fase == "cabeza" and ahora >= ag.cabezaHasta then
+		ag.fase = "suelta"
+		ag.tSuelta = ahora
+	end
+
+	if ag.fase == "cabeza" then
+		local cabeza = troot.Parent:FindFirstChild("Head")
+		local posCabeza = cabeza and cabeza.Position or (troot.Position + Vector3.new(0, troot.Size.Y, 0))
+		local alturaPies = humanoid.HipHeight + rootPart.Size.Y / 2 + 0.15
+		local entradaY = math.max(posCabeza.Y + alturaPies + AGARRE_AJUSTE_CABEZA,
+			troot.Position.Y + math.max(AGARRE_ALTURA, AGARRE_ALCANCE_VERTICAL))
+		local suelo = workspace:Raycast(posCabeza + Vector3.new(0, 3, 0), Vector3.new(0, -10000, 0), ag.params)
+
+		if suelo then
+			entradaY = math.max(entradaY, suelo.Position.Y + AGARRE_ALCANCE_VERTICAL + AGARRE_MARGEN_SUELO)
 		end
 
-		if ag.fase == "cabeza" then
-			local cabeza = troot.Parent:FindFirstChild("Head")
-			local posCabeza = cabeza and cabeza.Position or (troot.Position + Vector3.new(0, troot.Size.Y, 0))
-			local alturaPies = humanoid.HipHeight + rootPart.Size.Y / 2 + 0.15
-			local altura = alturaPies + AGARRE_AJUSTE_CABEZA
-			local entradaY = math.max(posCabeza.Y + altura, troot.Position.Y + AGARRE_ALCANCE_VERTICAL)
-			local suelo = workspace:Raycast(posCabeza + Vector3.new(0, 3, 0), Vector3.new(0, -10000, 0), ag.params)
+		-- con techo bajo, no aparecer metido en él
+		local techo = workspace:Raycast(troot.Position,
+			Vector3.new(0, entradaY - troot.Position.Y + 2.5, 0), ag.params)
 
-			if suelo then
-				entradaY = math.max(entradaY, suelo.Position.Y + AGARRE_ALCANCE_VERTICAL + AGARRE_MARGEN_SUELO)
-			end
-
-			nuevaPos = Vector3.new(pred.X, entradaY, pred.Z)
-			velObj = (plana or Vector3.zero) + Vector3.new(0, AGARRE_CAIDA_VEL_CABEZA, 0)
-			ag.rel = nuevaPos - troot.Position
-		else
-			if dif <= AGARRE_CAIDA_ATERRIZA then
-				SoltarAgarre()
-				return
-			end
-
-			nuevaPos = Vector3.new(pred.X, miPos.Y, pred.Z)
-			velObj = (plana or Vector3.zero) + Vector3.new(0, AGARRE_CAIDA_VEL_SUELTA, 0)
+		if techo then
+			entradaY = math.max(math.min(entradaY, techo.Position.Y - 2.5), troot.Position.Y + AGARRE_ALCANCE_VERTICAL)
 		end
+
+		nuevaPos = Vector3.new(pred.X, entradaY, pred.Z)
+		velObj = (plana or Vector3.zero) + Vector3.new(0, AGARRE_CAIDA_VEL_CABEZA, 0)
+		ag.rel = nuevaPos - troot.Position
 	else
-		if ahora - ag.t0 >= AGARRE_DURACION then
+		if dif <= AGARRE_CAIDA_ATERRIZA or ahora - ag.tSuelta >= AGARRE_CAIDA_MAX_TIEMPO then
 			SoltarAgarre()
 			return
 		end
 
-		local plano = Vector3.new(miraObj.X, 0, miraObj.Z)
-
-		plano = plano.Magnitude > 0.01 and plano.Unit or Vector3.zAxis
-
-		nuevaPos = Vector3.new(
-			pred.X - plano.X * AGARRE_DISTANCIA_ATRAS,
-			pred.Y + AGARRE_ALTURA,
-			pred.Z - plano.Z * AGARRE_DISTANCIA_ATRAS
-		)
-
-		local tv = troot.AssemblyLinearVelocity
-
-		velObj = plana or Vector3.new(tv.X, 0, tv.Z)
-		ag.rel = nuevaPos - troot.Position
+		nuevaPos = Vector3.new(pred.X, miPos.Y, pred.Z)
+		velObj = (plana or Vector3.zero) + Vector3.new(0, AGARRE_CAIDA_VEL_SUELTA, 0)
 	end
 
 	if not EsFinito(nuevaPos) then
@@ -6835,10 +6821,10 @@ local function PasoAgarre(dt)
 
 	ag.vel = velObj
 
-	local mira = Vector3.new(pred.X, nuevaPos.Y, pred.Z)
+	local plano = Vector3.new(miraObj.X, 0, miraObj.Z)
 
-	if (mira - nuevaPos).Magnitude > 0.05 then
-		rootPart.CFrame = CFrame.lookAt(nuevaPos, mira)
+	if plano.Magnitude > 0.01 then
+		rootPart.CFrame = CFrame.lookAt(nuevaPos, nuevaPos + plano)
 	else
 		rootPart.CFrame = CFrame.new(nuevaPos) * rootPart.CFrame.Rotation
 	end
@@ -6994,13 +6980,16 @@ function IniciarDash(tipo)
 	-- ya pegado: te engancha al objetivo en vez de lanzarte la distancia completa del dash
 	if tipo == "adelante" and GH.PassiveBangActivo() then return end
 
-	local pegado = tipo == "adelante" and GH.PEGADO_DISTANCIA > 0 and GH.ObjetivoDash(dir, GH.PEGADO_DISTANCIA)
+	-- la distancia es en línea recta (3D) y la mira se toma tal cual, sin la zona muerta vertical del dash
+	local pegado = tipo == "adelante" and GH.PEGADO_DISTANCIA > 0
+		and GH.ObjetivoDash(GH.DireccionMira(cam) or cam.CFrame.LookVector, GH.PEGADO_DISTANCIA)
 
 	if pegado then
 		dash.tipo, dash.dir, dash.t0 = tipo, dir, ahora
 		dash.inerciaFin = 0
 		dash.listo = ahora + ENFRIAMIENTO_DASH
 		IniciarAgarre(pegado)
+		PasoAgarre(0) -- aparece en este mismo instante, sin esperar al siguiente frame
 
 		return
 	end
