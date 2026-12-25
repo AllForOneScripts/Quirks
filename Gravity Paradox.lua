@@ -1,4 +1,4 @@
-+local M = {}
+local M = {}
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
