@@ -89,7 +89,7 @@ return {
     },
     Deku_Ultimate_Combo = {
         AnimationId = "18340622535",
-        Delay = 0.7,
+        Delay = 0.45,
         Duration = 1.75,
         Distance = 150,
         DisplayName = "Deku Ultimate Combo",
