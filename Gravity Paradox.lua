@@ -12,28 +12,9 @@ local ENV = (typeof(getgenv) == "function" and getgenv()) or _G
 local POTENCIA_ASCENSO = 2
 local ALTURA_DESPEGUE = 60
 local TIEMPO_ASCENSO_DESPEGUE = 0.45
-local ACEL_ASCENSO_BURST = 900
 local IMPULSO_EXPLOSIVO_XZ = 120
 
 local VELOCIDAD_VUELO = 92
-local PITCH_ZONA_MUERTA = 7
-local FACTOR_ATRAS = 0.8
-local FACTOR_LATERAL = 0.92
-local FACTOR_SUBIDA = 1.7
-local FACTOR_PICADA = 2.3
-local ACEL_VERTICAL_EXTRA = 0.9
-local SUAVIZADO_ENTRADA = 18
-local RAMPA_ARRANQUE = 0.15
-local FRENADO_ARRASTRE = 2.4
-local VELOCIDAD_CAIDA_PLANEO = 0
-local VELOCIDAD_SUSTENTACION = 0
-
-local ACEL_HORIZONTAL = 300
-local ACEL_FRENADO = 60
-local ACEL_EXCESO_VELOCIDAD = 70
-local GIRO_BOOST_VUELO = 1.0
-local ACEL_VERTICAL_FRENAR_SOSTENIENDO = 25
-local ACEL_VERTICAL_FRENAR_SUELTO = 70
 
 local DISTANCIA_OBJETIVO_SLAM = 30
 local TIEMPO_PEGADO_CABEZA = 0.22
@@ -83,7 +64,7 @@ local ANILLOS_CONO = 7
 local SEPARACION_PARCELAS = 0.028
 local VIDA_PARCELA = 0.4
 local DURACION_SALPICADURA = 0.28
-local DELTA_V_REF = (POTENCIA_ASCENSO + 1) * ALTURA_DESPEGUE / TIEMPO_ASCENSO_DESPEGUE - VELOCIDAD_CAIDA_PLANEO
+local DELTA_V_REF = (POTENCIA_ASCENSO + 1) * ALTURA_DESPEGUE / TIEMPO_ASCENSO_DESPEGUE
 
 local VIENTO_ACTIVO = true
 local VIENTO_VEL_MIN = 6
@@ -100,17 +81,11 @@ local ALTURA_IMPACTO_MIN = 12
 local EFECTO_ATERRIZAJE_NATURAL = true
 local ALTURA_REF_IMPACTO_NATURAL = 45
 
-local CONTROL_VERTICAL_CON_CAMARA = true
-local VELOCIDAD_ASCENSO_MAX = 190
-local VELOCIDAD_PICADA_MAX = 280
-local VELOCIDAD_BOOST = 1.7
 local TECLA_DASH = Enum.KeyCode.Q
 local TECLA_VUELO = Enum.KeyCode.C
 
 local DISTANCIA_DASH = 267
 local DURACION_DASH = 0.45
-local GIRO_DASH = 4.5
-local ZONA_MUERTA_Y_DASH = 0.15
 local ESCALA_ONDA_MEGA = 0.55
 local ENFRIAMIENTO_DASH = 0.2
 local DISTANCIA_DASH_ATRAS = 90
@@ -125,14 +100,14 @@ local AGARRE_DISTANCIA = 14
 local AGARRE_ANTICIPACION = 0.05
 local AGARRE_TOLERANCIA = 12
 local AGARRE_DURACION = 0.2
-local AGARRE_ALTURA = 6 -- studs sobre el centro del rival a los que apareces
+local AGARRE_ALTURA = 6
 local AGARRE_SOLTAR_RETROCEDER = true
 local AGARRE_MARGEN_VACIO = 80
 local AGARRE_MAX_TOTAL = 1.6
 local AGARRE_CAIDA_ATERRIZA = 4
 local AGARRE_CAIDA_VEL_CABEZA = -20
 local AGARRE_CAIDA_VEL_SUELTA = -140
-local AGARRE_CAIDA_MAX_TIEMPO = 0.25 -- al bajar sobre su cabeza, suelta aunque sigas apoyado en él
+local AGARRE_CAIDA_MAX_TIEMPO = 0.25
 local AGARRE_ALCANCE_VERTICAL = 3
 local AGARRE_MARGEN_SUELO = 0.75
 local AGARRE_AJUSTE_CABEZA = -3.5
@@ -161,8 +136,6 @@ local GH = {
 	AIM_PITCH_MAX = 85,
 		TIEMPO_MEGA_SUBIDA = 1.0,
 		VEL_MEGA_SUBIDA = 520,
-		PESO_MEGA_SUBIDA = 2,
-		DASH_VEL_LATERAL = 80,
 		AUTO_ATERRIZAR = false,
 		ALTURA_CAIDA_EPICA_APAGAR = 45,
 		ANTI_TAMBALEO = true,
@@ -170,18 +143,12 @@ local GH = {
 	VELOCIDAD_SALIDA_DASH = 70,
 	FACTOR_SALIDA_DASH = 1.15,
 	FACTOR_SALIDA_ENTRADA = 0.6,
-	ACEL_INERCIA_DASH = 10,
-	INERCIA_DASH = 2.2,
-	INERCIA_ARRASTRE = 1.0,
-	VEL_SUBIR = 220,
-	VEL_BAJAR = 300,
 	AIM_PITCH_CURSOR = true,
 	AIM_YAW_OFFSET_MAX = 60,
 	INCLINAR_PITCH = true,
 	INCLINACION_PITCH = 1.0,
 	INCLINACION_MAX = 80,
 	INCLINACION_RATE = 10,
-	ACEL_VERTICAL_INERCIA = 160,
 	GYRO_RESPUESTA = 60,
 	GYRO_P = 600000,
 	GYRO_D = 2500,
@@ -190,8 +157,6 @@ local GH = {
 	GIRO_MAX = 40,
 	gyro = nil,
 	gyroYaw = nil,
-	PITCH_MOV_RATE = 60,
-	pitchMov = nil,
 	autoRotatePrev = false,
 	aimSuave = nil,
 	holdTimer = 0,
@@ -199,9 +164,6 @@ local GH = {
 	lastSlamEndTime = 0,
 	slamPrev = false,
 
-	MOVIMIENTO_FLY = true,
-	FLY_ACEL = { normal = 90, turbo = 70, megaup = 70 },
-	PARADA_INSTANTANEA = true,
 	DESACTIVAR_APLASTA = false,
 	FRENO_SALIDA_FRAMES = 6,
 	despegado = true,
@@ -234,9 +196,9 @@ GH.BLOQ = {
 local Pose = {}
 
 local fuerzaAttach, fuerzaVel, antiGravedad = nil, nil, nil
-local vuelo = { ult = 0, wish = Vector3.zero, rampa = 0, f = 0, s = 0 }
+local vuelo = { ult = 0 }
 
-local dash = { sinSuelo = 0, tipo = "adelante", bufferTipo = "adelante", buffer = 0, fin = 0, listo = 0, dir = Vector3.zero, t0 = 0, dur = 1.2, v0 = 0, c = 0, ult = 0, inerciaFin = 0 }
+local dash = { sinSuelo = 0, tipo = "adelante", bufferTipo = "adelante", buffer = 0, fin = 0, listo = 0, dir = Vector3.zero, t0 = 0, dur = 1.2, v0 = 0, c = 0, ult = 0 }
 local ascenso = { t0 = 0, dur = 0, v0 = 0 }
 
 local function IniciarAscenso(altura, dur)
@@ -244,75 +206,6 @@ local function IniciarAscenso(altura, dur)
 	ascenso.dur = dur
 	ascenso.v0 = (POTENCIA_ASCENSO + 1) * altura / dur
 	return ascenso.v0
-end
-
-local function DireccionCamara(cam)
-	local d = GH.DireccionMira(cam) or cam.CFrame.LookVector
-	local y = d.Y
-
-	if math.abs(y) < ZONA_MUERTA_Y_DASH then
-		y = 0
-	else
-		y = y - math.sign(y) * ZONA_MUERTA_Y_DASH
-	end
-
-	local v = Vector3.new(d.X, y, d.Z)
-
-	return v.Magnitude > 0.01 and v.Unit or d
-end
-
-local function DireccionDash(tipo, cam)
-	if GH.CazaControl and GH.CazaControl() and GH.cz.sync then
-		return GH.DirDash(tipo)
-	end
-
-	if tipo == "adelante" then
-		return DireccionCamara(cam)
-	end
-
-	if tipo == "atras" then
-		return -DireccionCamara(cam)
-	end
-
-	local r = (GH.DireccionMira(cam) or cam.CFrame.LookVector):Cross(Vector3.yAxis)
-	local v = Vector3.new(r.X, 0, r.Z)
-
-	if v.Magnitude < 0.05 then
-		local cr = rootPart and rootPart.CFrame.RightVector or Vector3.xAxis
-
-		v = Vector3.new(cr.X, 0, cr.Z)
-	end
-
-	if v.Magnitude < 0.01 then return nil end
-
-	v = v.Unit
-
-	return tipo == "izq" and -v or v
-end
-
-local function AcercarVector(actual, objetivo, paso)
-	local d = objetivo - actual
-	local m = d.Magnitude
-
-	if m <= paso or m < 1e-4 then
-		return objetivo
-	end
-
-	return actual + d * (paso / m)
-end
-
-local function GirarHacia(actual, deseada, maxRad)
-	local ang = math.acos(math.clamp(actual:Dot(deseada), -1, 1))
-
-	if ang < 1e-3 or maxRad <= 0 then return actual end
-
-	local t = math.min(1, maxRad / ang)
-
-	if t >= 1 then return deseada end
-
-	local r = CFrame.lookAt(Vector3.zero, actual):Lerp(CFrame.lookAt(Vector3.zero, deseada), t).LookVector
-
-	return r.Magnitude > 0.01 and r.Unit or actual
 end
 
 local function ResolverImpulso(D, T, vh)
@@ -633,12 +526,6 @@ end
 local AJUSTES = {
 	{ id = "ALTURA_DESPEGUE", nombre = "Altura del despegue (studs)", tipo = "number", min = 5, max = 400,
 		get = function() return ALTURA_DESPEGUE end, set = function(v) ALTURA_DESPEGUE = v end },
-	{ id = "VELOCIDAD_CAIDA_PLANEO", nombre = "Descenso al planear (negativo = baja)", tipo = "number", min = -60, max = 0,
-		get = function() return VELOCIDAD_CAIDA_PLANEO end, set = function(v) VELOCIDAD_CAIDA_PLANEO = v end },
-	{ id = "VELOCIDAD_SUSTENTACION", nombre = "Descenso con Space mantenido", tipo = "number", min = -20, max = 5,
-		get = function() return VELOCIDAD_SUSTENTACION end, set = function(v) VELOCIDAD_SUSTENTACION = v end },
-	{ id = "ACEL_VERTICAL_FRENAR_SUELTO", nombre = "Freno de subida (Space suelto)", tipo = "number", min = 0.5, max = 100,
-		get = function() return ACEL_VERTICAL_FRENAR_SUELTO end, set = function(v) ACEL_VERTICAL_FRENAR_SUELTO = v end },
 	{ id = "POTENCIA_DASH", nombre = "Potencia de todos los dash (x, 1 = original)", tipo = "number", min = 0.5, max = 3,
 			get = function() return GH.POTENCIA_DASH end, set = function(v) GH.POTENCIA_DASH = v end },
 	{ id = "DISTANCIA_DASH", nombre = "Distancia del impulso (studs)", tipo = "number", min = 20, max = 800,
@@ -649,16 +536,6 @@ local AJUSTES = {
 			get = function() return ENFRIAMIENTO_DASH end, set = function(v) ENFRIAMIENTO_DASH = v end },
 	{ id = "ESCALA_ONDA_MEGA", nombre = "Tamaño de los anillos del impulso", tipo = "number", min = 0.1, max = 1.5,
 			get = function() return ESCALA_ONDA_MEGA end, set = function(v) ESCALA_ONDA_MEGA = v end },
-	{ id = "VELOCIDAD_ASCENSO_MAX", nombre = "Velocidad máx. de subida con la cámara", tipo = "number", min = 20, max = 600,
-			get = function() return VELOCIDAD_ASCENSO_MAX end, set = function(v) VELOCIDAD_ASCENSO_MAX = v end },
-	{ id = "VELOCIDAD_PICADA_MAX", nombre = "Velocidad máx. de bajada con la cámara", tipo = "number", min = 20, max = 800,
-			get = function() return VELOCIDAD_PICADA_MAX end, set = function(v) VELOCIDAD_PICADA_MAX = v end },
-	{ id = "FACTOR_SUBIDA", nombre = "Potencia de subida (x)", tipo = "number", min = 0.3, max = 4,
-			get = function() return FACTOR_SUBIDA end, set = function(v) FACTOR_SUBIDA = v end },
-	{ id = "FACTOR_PICADA", nombre = "Potencia de bajada (x)", tipo = "number", min = 0.3, max = 5,
-			get = function() return FACTOR_PICADA end, set = function(v) FACTOR_PICADA = v end },
-	{ id = "GIRO_DASH", nombre = "Giro del impulso con la cámara (rad/s)", tipo = "number", min = 0, max = 15,
-			get = function() return GIRO_DASH end, set = function(v) GIRO_DASH = v end },
 	{ id = "DISTANCIA_DASH_ATRAS", nombre = "Distancia dash atrás (studs)", tipo = "number", min = 20, max = 600,
 			get = function() return DISTANCIA_DASH_ATRAS end, set = function(v) DISTANCIA_DASH_ATRAS = v end },
 	{ id = "DISTANCIA_DASH_LATERAL", nombre = "Distancia dash lateral (studs)", tipo = "number", min = 20, max = 600,
@@ -671,8 +548,6 @@ local AJUSTES = {
 		get = function() return GH.TIEMPO_MEGA_SUBIDA end, set = function(v) GH.TIEMPO_MEGA_SUBIDA = v end },
 	{ id = "VEL_MEGA_SUBIDA", nombre = "Velocidad del mega turbo hacia arriba (studs/s)", tipo = "number", min = 100, max = 2000,
 		get = function() return GH.VEL_MEGA_SUBIDA end, set = function(v) GH.VEL_MEGA_SUBIDA = v end },
-	{ id = "DASH_VEL_LATERAL", nombre = "Control lateral durante el dash (studs/s, 0 = apagado)", tipo = "number", min = 0, max = 300,
-		get = function() return GH.DASH_VEL_LATERAL end, set = function(v) GH.DASH_VEL_LATERAL = v end },
 	{ id = "AUTO_ATERRIZAR", nombre = "Apagar el vuelo solo al tocar el suelo", tipo = "bool",
 		get = function() return GH.AUTO_ATERRIZAR end, set = function(v) GH.AUTO_ATERRIZAR = v end },
 	{ id = "ALTURA_CAIDA_EPICA_APAGAR", nombre = "Caída épica al apagar el vuelo desde esta altura (studs, 0 = apagado)", tipo = "number", min = 0, max = 500,
@@ -681,16 +556,6 @@ local AJUSTES = {
 		get = function() return GH.INCLINAR_PITCH end, set = function(v) GH.INCLINAR_PITCH = v end },
 	{ id = "ANTI_TAMBALEO", nombre = "Estabilizar el cuerpo en vuelo (anti-tambaleo)", tipo = "bool",
 		get = function() return GH.ANTI_TAMBALEO end, set = function(v) GH.ANTI_TAMBALEO = v end },
-	{ id = "ACEL_VERTICAL_FRENAR_SOSTENIENDO", nombre = "Freno de subida (Space mantenido)", tipo = "number", min = 0.5, max = 100,
-			get = function() return ACEL_VERTICAL_FRENAR_SOSTENIENDO end, set = function(v) ACEL_VERTICAL_FRENAR_SOSTENIENDO = v end },
-	{ id = "VEL_SUBIR", nombre = "Velocidad al subir con Space (studs/s)", tipo = "number", min = 20, max = 800,
-			get = function() return GH.VEL_SUBIR end, set = function(v) GH.VEL_SUBIR = v end },
-	{ id = "VEL_BAJAR", nombre = "Velocidad al bajar con Ctrl (studs/s)", tipo = "number", min = 20, max = 800,
-			get = function() return GH.VEL_BAJAR end, set = function(v) GH.VEL_BAJAR = v end },
-	{ id = "MOVIMIENTO_FLY", nombre = "Movimiento estilo Fly (subir, bajar y frenar igual que Fly)", tipo = "bool",
-			get = function() return GH.MOVIMIENTO_FLY end, set = function(v) GH.MOVIMIENTO_FLY = v end },
-	{ id = "PARADA_INSTANTANEA", nombre = "Frenar en seco al soltar las teclas (como Fly)", tipo = "bool",
-			get = function() return GH.PARADA_INSTANTANEA end, set = function(v) GH.PARADA_INSTANTANEA = v end },
 	{ id = "DESACTIVAR_APLASTA", nombre = "La tecla de vuelo aplasta el suelo al apagar (si no, apaga directo como Fly)", tipo = "bool",
 			get = function() return GH.DESACTIVAR_APLASTA end, set = function(v) GH.DESACTIVAR_APLASTA = v end },
 	{ id = "AIM_PITCH_CURSOR", nombre = "Inclinar la mira con el cursor (no con la camara)", tipo = "bool",
@@ -802,7 +667,6 @@ function GH.GiroApagar()
 
 	GH.gyroYaw = nil
 	GH.gyroPitch = nil
-	GH.pitchMov = nil
 	GH.gUY = nil
 
 	if GH.autoRotatePrev then
@@ -967,8 +831,6 @@ local function ApagarFuerzas()
 	end
 end
 
--- Foto del personaje ANTES del primer vuelo: solo lo que este script modifica.
--- Se guarda en ENV para que sobreviva si vuelves a ejecutar el script.
 function GH.Recordar()
 	if not (character and humanoid) then return end
 
@@ -984,7 +846,6 @@ function GH.Recordar()
 		char = character,
 		hum = humanoid,
 		estados = {},
-		-- con shift lock AutoRotate está apagado por la cámara, no es su valor real
 		autoRotate = humanoid.AutoRotate or UserInputService.MouseBehavior == Enum.MouseBehavior.LockCenter,
 	}
 
@@ -1023,11 +884,6 @@ local function EncenderFuerzas()
 	fuerzaVel.Enabled = true
 end
 
-function GH.DashLateralActivo()
-	return mega.agarre == nil and tick() < dash.fin
-		and (dash.tipo == "izq" or dash.tipo == "der" or dash.tipo == "atras")
-end
-
 function GH.ActualizarGiro(dt)
 	if not (humanoid and rootPart) then return end
 
@@ -1057,18 +913,9 @@ function GH.ActualizarGiro(dt)
 		g.Responsiveness = GH.GYRO_RESPUESTA
 	end
 
-	local dir
-	local rapido = false
+	if not mega.agarre then return end
 
-	if mega.agarre then
-		dir = mega.agarre.vel
-		rapido = true
-	elseif tick() < dash.fin and not GH.DashLateralActivo() then
-		dir = dash.dir
-		rapido = true
-	else
-		dir = GH.DashLateralActivo() and (GH.yawSuave or GH.DireccionMira()) or GH.DireccionMira()
-	end
+	local dir = mega.agarre.vel
 
 	if not (dir and EsFinito(dir)) then return end
 
@@ -1085,9 +932,7 @@ function GH.ActualizarGiro(dt)
 	local cur = GH.gyroYaw
 
 	local yx, yz = dir.X, dir.Z
-	local impulso = mega.agarre ~= nil or (tick() < dash.fin and not GH.DashLateralActivo())
-
-	if not impulso or (yx * yx + yz * yz) < 0.04 then
+	if (yx * yx + yz * yz) < 0.04 then
 		local yv = GH.yawSuave
 
 		if yv then
@@ -1100,10 +945,8 @@ function GH.ActualizarGiro(dt)
 	if math.sqrt(yx * yx + yz * yz) > 0.05 then
 		local ty = math.atan2(-yx, -yz)
 		local diff = (ty - cur + math.pi) % (2 * math.pi) - math.pi
-		local rate = rapido and (GH.GIRO_RATE * 0.67) or GH.GIRO_RATE
-		local maxR = rapido and (GH.GIRO_MAX * 0.65) or GH.GIRO_MAX
-		local k = 1 - math.exp(-rate * d)
-		local lim = maxR * d
+		local k = 1 - math.exp(-GH.GIRO_RATE * 0.67 * d)
+		local lim = GH.GIRO_MAX * 0.65 * d
 
 		cur = cur + math.clamp(diff * k, -lim, lim)
 	end
@@ -1125,12 +968,6 @@ function GH.ActualizarGiro(dt)
 	end
 
 	GH.gyroPitch = GH.gyroPitch + (pitchObj - GH.gyroPitch) * (1 - math.exp(-GH.INCLINACION_RATE * d))
-
-	if not GH.pitchMov or GH.pitchMov ~= GH.pitchMov then
-		GH.pitchMov = pitchObj
-	end
-
-	GH.pitchMov = GH.pitchMov + (pitchObj - GH.pitchMov) * (1 - math.exp(-GH.PITCH_MOV_RATE * d))
 
 	if cur == cur then
 		local objetivo = CFrame.Angles(0, cur, 0) * CFrame.Angles(GH.gyroPitch, 0, 0)
@@ -1165,16 +1002,6 @@ function GH.EstabilizarCuerpo()
 
 end
 
-function GH.FrenarInercia(vel, aI, dt)
-	local nh = AcercarVector(Vector3.new(vel.X, 0, vel.Z), Vector3.zero, aI * dt)
-	local objY = isHoldingSpace and VELOCIDAD_SUSTENTACION or VELOCIDAD_CAIDA_PLANEO
-	local dy = objY - vel.Y
-	local paso = GH.ACEL_VERTICAL_INERCIA * dt
-	local ny = math.abs(dy) <= paso and objY or vel.Y + math.sign(dy) * paso
-
-	return Vector3.new(nh.X, ny, nh.Z)
-end
-
 local function EscribirVelocidad(v, fMax)
 	local c = GH.fc
 
@@ -1205,8 +1032,6 @@ local function MasaEnsamble()
 end
 
 GH.CAZA = {
-	ACTIVO = true,
-	TECLA_ALTERNAR = Enum.KeyCode.V,
 	TECLA_LOOP = Enum.KeyCode.E,
 	TECLA_IMMELMANN = Enum.KeyCode.R,
 	TECLA_SPLITS = Enum.KeyCode.X,
@@ -1257,7 +1082,6 @@ GH.CAZA = {
 	GYRO_RESPUESTA = 160,
 
 	VAPOR_GIRO = 2.2,
-	AVISO = true,
 }
 
 GH.cz = {
@@ -1268,11 +1092,11 @@ GH.cz = {
 }
 
 function GH.CazaModo()
-	return GH.CAZA.ACTIVO and isFloating and not isSlamming
+	return isFloating and not isSlamming
 end
 
 function GH.CazaControl()
-	return GH.CAZA.ACTIVO and isFloating and not isSlamming and mega.agarre == nil and ascenso.dur <= 0 and not GH.externo
+	return isFloating and not isSlamming and mega.agarre == nil and not GH.externo
 end
 
 function GH.CazaSync()
@@ -1366,22 +1190,6 @@ function GH.CazaManiobra(tipo)
 	end
 
 	z.man = { fases = fases, i = 1, acum = 0, lado = lado, t0 = tick() }
-end
-
-function GH.CazaAlternar()
-	local C = GH.CAZA
-
-	C.ACTIVO = not C.ACTIVO
-
-	if C.AVISO then
-		pcall(function()
-			game:GetService("StarterGui"):SetCore("SendNotification", {
-				Title = "Gravity Paradox",
-				Text = C.ACTIVO and "Modo CAZA" or "Vuelo clasico",
-				Duration = 2,
-			})
-		end)
-	end
 end
 
 function GH.CazaOrientar(dt)
@@ -1763,7 +1571,7 @@ function GH.CazaPerder()
 	z.sync = false
 	z.man, z.barril = nil, nil
 	z.vt = Vector3.zero
-	GH.gyroYaw, GH.gyroPitch, GH.pitchMov, GH.gUY = nil, nil, nil, nil
+	GH.gyroYaw, GH.gyroPitch, GH.gUY = nil, nil, nil
 	GH.CazaApagar()
 end
 
@@ -1827,10 +1635,6 @@ local function ActualizarFuerzas()
 		antiGravedad.Force = Vector3.new(0, fAnti, 0)
 	end
 
-	local moveDir = humanoid.MoveDirection
-	local conInput = moveDir.Magnitude > 0.05
-	local velActual = rootPart.AssemblyLinearVelocity
-
 	if mega.agarre then
 		vuelo.ult = tick()
 		EscribirVelocidad(mega.agarre.vel, masa * ACEL_DASH)
@@ -1840,46 +1644,18 @@ local function ActualizarFuerzas()
 	if tick() < dash.fin then
 		local ahora = tick()
 		local dtImp = math.clamp(ahora - dash.ult, 0, 0.1)
-		local cam = workspace.CurrentCamera
-
 		dash.ult = ahora
-
-		local deseada = cam and DireccionDash(dash.tipo, cam)
 
 		if GH.CazaControl() then
 			local quiere = GH.DashGuiado(dash.tipo)
 			local mezcla = dash.dir:Lerp(quiere, 1 - math.exp(-18 * dtImp))
 
 			dash.dir = mezcla.Magnitude > 0.05 and mezcla.Unit or quiere
-		elseif deseada then
-			local nueva = GirarHacia(dash.dir, deseada, GIRO_DASH * dtImp)
-
-			if EsFinito(nueva) and nueva.Magnitude > 0.5 then
-				dash.dir = nueva
-			end
 		end
 
 		local k = (ahora - dash.t0) / math.max(dash.dur, 0.05)
 
 		local vDash = dash.dir * VelocidadImpulso(k)
-
-		if conInput and GH.DASH_VEL_LATERAL > 0 and UserInputService:GetFocusedTextBox() == nil and not GH.CazaControl() then
-			local lado = Vector3.yAxis:Cross(dash.dir)
-
-			if lado.Magnitude < 0.2 then
-				local r = cam and cam.CFrame.RightVector or rootPart.CFrame.RightVector
-
-				lado = Vector3.new(r.X, 0, r.Z)
-			end
-
-			if lado.Magnitude > 0.01 then
-				lado = lado.Unit
-
-				local quiere = math.clamp(moveDir:Dot(lado), -1, 1)
-
-				vDash = vDash + lado * (quiere * GH.DASH_VEL_LATERAL)
-			end
-		end
 
 		vuelo.ult = ahora
 
@@ -1897,224 +1673,7 @@ local function ActualizarFuerzas()
 		local vc, ac = GH.CazaVelocidad(masa)
 
 		EscribirVelocidad(vc, masa * ac * 2)
-		return
 	end
-
-	local escribiendo = UserInputService:GetFocusedTextBox() ~= nil
-	local boost = false
-	local mult = boost and VELOCIDAD_BOOST or 1
-
-	local ahora = tick()
-	local dt = ahora - vuelo.ult
-
-	if dt > 0.25 then
-		vuelo.wish = Vector3.zero
-		vuelo.rampa = 0
-		dt = 1 / 60
-	end
-
-	dt = math.clamp(dt, 1 / 240, 0.1)
-	vuelo.ult = ahora
-
-	local cam = workspace.CurrentCamera
-	local look = (cam and GH.DireccionMira(cam)) or rootPart.CFrame.LookVector
-
-	local camF = cam and AdelanteHorizontalCamara(cam) or Vector3.new(look.X, 0, look.Z)
-
-	camF = camF.Magnitude > 0.01 and camF.Unit or Vector3.zAxis
-
-	local camR = Vector3.new(camF.Z, 0, -camF.X)
-
-	local f = conInput and moveDir:Dot(camF) or 0
-	local s = conInput and moveDir:Dot(camR) or 0
-
-	local plano
-
-	if GH.gyroYaw and GH.gyroYaw == GH.gyroYaw then
-		plano = Vector3.new(-math.sin(GH.gyroYaw), 0, -math.cos(GH.gyroYaw))
-	else
-		plano = Vector3.new(look.X, 0, look.Z)
-
-		if plano.Magnitude < 0.01 then
-			local rl = rootPart.CFrame.LookVector
-
-			plano = Vector3.new(rl.X, 0, rl.Z)
-		end
-
-		plano = plano.Magnitude > 0.01 and plano.Unit or Vector3.zAxis
-	end
-
-	local derecha = Vector3.new(plano.Z, 0, -plano.X)
-	local adelante = plano
-
-	if CONTROL_VERTICAL_CON_CAMARA then
-		local pitch
-
-		local pm2 = GH.pitchMov or GH.gyroPitch
-
-		if GH.INCLINAR_PITCH and pm2 and pm2 == pm2 then
-			pitch = pm2
-		else
-			local pm = math.asin(math.clamp(look.Y, -1, 1))
-
-			pitch = math.max(math.abs(pm) - math.rad(PITCH_ZONA_MUERTA), 0) * math.sign(pm)
-		end
-
-		adelante = plano * math.cos(pitch) + Vector3.new(0, math.sin(pitch), 0)
-	end
-
-	vuelo.f, vuelo.s = f, s
-
-	local subir = not escribiendo and UserInputService:IsKeyDown(Enum.KeyCode.Space)
-	local bajar = not escribiendo
-		and (UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) or UserInputService:IsKeyDown(Enum.KeyCode.RightControl))
-	local megaUp = GH.megaUp.activo and subir
-		local vert = (subir and 1 or 0) - (bajar and 1 or 0)
-
-		if megaUp then
-			vert = GH.PESO_MEGA_SUBIDA - (bajar and 1 or 0)
-		end
-
-	local vel = velActual
-	local rap = vel.Magnitude
-	local hayEntrada, nuevaVel, aUsada
-	local vObj = Vector3.zero
-
-	if GH.MOVIMIENTO_FLY then
-		local mov = adelante * f + derecha * s + Vector3.new(0, vert, 0)
-		local tasa = megaUp and GH.FLY_ACEL.megaup or (boost and GH.FLY_ACEL.turbo or GH.FLY_ACEL.normal)
-		local suavizado = 1 - math.exp(-tasa * dt)
-
-		hayEntrada = mov.Magnitude > 0.01
-
-		if hayEntrada then
-			local u = mov.Unit
-			local vertical = u.Y > 0 and (megaUp and GH.VEL_MEGA_SUBIDA or GH.VEL_SUBIR) or GH.VEL_BAJAR
-			local rapidez = VELOCIDAD_VUELO + (vertical - VELOCIDAD_VUELO) * math.abs(u.Y)
-
-			vObj = u * (rapidez * mult)
-
-			local alineado = rap > 1 and vel.Unit:Dot(vObj.Unit) or 1
-
-			if rap > vObj.Magnitude + 1 and alineado > 0.5 then
-				local dirNueva = vel.Unit:Lerp(vObj.Unit, suavizado)
-
-				dirNueva = dirNueva.Magnitude > 0.01 and dirNueva.Unit or vObj.Unit
-
-				nuevaVel = dirNueva * math.max(vObj.Magnitude, rap - ACEL_EXCESO_VELOCIDAD * dt)
-
-				nuevaVel = Vector3.new(nuevaVel.X, vel.Y + (vObj.Y - vel.Y) * suavizado, nuevaVel.Z)
-				aUsada = nil
-			else
-				nuevaVel = vel:Lerp(vObj, suavizado)
-			end
-		elseif ahora < dash.inerciaFin then
-			local aI = GH.ACEL_INERCIA_DASH + rap * GH.INERCIA_ARRASTRE
-
-			nuevaVel = GH.FrenarInercia(vel, aI, dt)
-			aUsada = math.max(aI, GH.ACEL_VERTICAL_INERCIA)
-		else
-			local objY = isHoldingSpace and VELOCIDAD_SUSTENTACION or VELOCIDAD_CAIDA_PLANEO
-			local objetivo = Vector3.new(0, objY, 0)
-
-			nuevaVel = GH.PARADA_INSTANTANEA and objetivo or vel:Lerp(objetivo, suavizado)
-		end
-
-		aUsada = aUsada or math.clamp((nuevaVel - vel).Magnitude / dt * 1.25, ACEL_HORIZONTAL, ACEL_DASH)
-	else
-		local deseo = adelante * (f * (f < 0 and FACTOR_ATRAS or 1)) + derecha * (s * FACTOR_LATERAL)
-
-		vuelo.wish = vuelo.wish:Lerp(deseo, 1 - math.exp(-dt * SUAVIZADO_ENTRADA))
-
-		local wish = vuelo.wish
-		hayEntrada = (conInput and wish.Magnitude > 0.02) or vert ~= 0
-		vObj = Vector3.zero
-
-		if hayEntrada then
-			vObj = wish * VELOCIDAD_VUELO * mult
-
-			local ty = vObj.Y
-
-			if ty > 0 then
-				ty = math.min(ty * FACTOR_SUBIDA, VELOCIDAD_ASCENSO_MAX * mult)
-			else
-				ty = math.max(ty * FACTOR_PICADA, -VELOCIDAD_PICADA_MAX * mult)
-			end
-
-			vObj = Vector3.new(vObj.X, ty, vObj.Z)
-		end
-
-		if vert ~= 0 then
-			local velSub = megaUp and GH.VEL_MEGA_SUBIDA or GH.VEL_SUBIR
-				local vy = vert > 0 and velSub or -GH.VEL_BAJAR
-			local tope = (vert > 0 and velSub or GH.VEL_BAJAR) * mult * 1.2
-
-			vObj = Vector3.new(vObj.X, math.clamp(vObj.Y + vy * mult, -tope, tope), vObj.Z)
-		end
-
-		if hayEntrada then
-			vuelo.rampa = math.min(1, vuelo.rampa + dt / RAMPA_ARRANQUE)
-
-			local rapObj = vObj.Magnitude
-			local alineado = (rap > 1 and rapObj > 1) and vel.Unit:Dot(vObj.Unit) or 1
-			local a
-
-			if rap > rapObj + 1 and alineado > 0.5 then
-				a = ACEL_EXCESO_VELOCIDAD
-			else
-				local extraV = 1 + ACEL_VERTICAL_EXTRA * math.abs(vObj.Y) / math.max(rapObj, 1)
-
-				a = ACEL_HORIZONTAL * extraV * (1 + GIRO_BOOST_VUELO * (1 - alineado) / 2) * (0.55 + 0.45 * vuelo.rampa)
-			end
-
-			a = a * (boost and 1.3 or 1)
-			nuevaVel = AcercarVector(vel, vObj, a * dt)
-			aUsada = a
-		else
-			vuelo.rampa = math.max(0, vuelo.rampa - dt / 0.1)
-
-			if ahora < dash.inerciaFin then
-				local aI = GH.ACEL_INERCIA_DASH + rap * GH.INERCIA_ARRASTRE
-
-				nuevaVel = GH.FrenarInercia(vel, aI, dt)
-				aUsada = math.max(aI, GH.ACEL_VERTICAL_INERCIA)
-			else
-				local velH = Vector3.new(vel.X, 0, vel.Z)
-				local aH = ACEL_FRENADO + velH.Magnitude * FRENADO_ARRASTRE
-				local baseV = isHoldingSpace and ACEL_VERTICAL_FRENAR_SOSTENIENDO or ACEL_VERTICAL_FRENAR_SUELTO
-				local aV = baseV + math.abs(vel.Y) * FRENADO_ARRASTRE
-				local objY = isHoldingSpace and VELOCIDAD_SUSTENTACION or VELOCIDAD_CAIDA_PLANEO
-				local nh = AcercarVector(velH, Vector3.zero, aH * dt)
-				local dy = objY - vel.Y
-				local ny = math.abs(dy) <= aV * dt and objY or vel.Y + math.sign(dy) * aV * dt
-
-				nuevaVel = Vector3.new(nh.X, ny, nh.Z)
-				aUsada = math.max(aH, aV)
-			end
-		end
-	end
-
-	if ascenso.dur > 0 then
-		local k = (ahora - ascenso.t0) / ascenso.dur
-
-		if k < 1 then
-			local curva = ascenso.v0 * (1 - k) ^ POTENCIA_ASCENSO
-			local base = hayEntrada and vObj.Y or VELOCIDAD_CAIDA_PLANEO
-			local objY = math.max(base, curva)
-			local dy = objY - vel.Y
-			local paso = ACEL_ASCENSO_BURST * dt
-			local ny = math.abs(dy) <= paso and objY or vel.Y + math.sign(dy) * paso
-
-			nuevaVel = Vector3.new(nuevaVel.X, ny, nuevaVel.Z)
-			aUsada = math.max(aUsada, ACEL_ASCENSO_BURST)
-		else
-			ascenso.dur = 0
-		end
-	end
-
-	local fMax = masa * aUsada * 2
-
-	EscribirVelocidad(nuevaVel, fMax)
 end
 
 local FX = {}
@@ -5911,30 +5470,25 @@ local function QuiereRetroceder()
 	return md.Unit:Dot(plano.Unit) < -0.5
 end
 
--- Predicción del objetivo: el mismo motor de Passive Bang (ping + interpolación, velocidad medida
--- aunque se mueva por CFrame, aceleración y ganancia aprendida). Va aislado en su propia función.
 ;(function()
 	local _lplr = player
 	local _pingValue = 0
 	local _pingAt = 0
-	-- Rastreador de movimiento del objetivo (historial corto de posiciones)
 	local _trackRoot
 	local _hT = {}
 	local _hP = {}
-	local _hV = {}   -- velocidad REPORTADA por el motor en cada muestra (alineada con _hT/_hP)
+	local _hV = {}
 	local _trackVel = Vector3.zero
 	local _steadyFor = 0
 	local _runFor = 0
 	local _agree = 0
 
-	-- Freno anti bang-mutuo (ver updateFlipGuard)
 	local _prevFlatLook
 	local _flips = {}
 	local _holdUntil = 0
 	local _holdPending = false
 	local _lastLead = 0
 
-	-- Aprendizaje de la ganancia del adelanto (ver learnLead)
 	local Q_CAP = 256
 	local _gain = 1
 	local _accGain = 1
@@ -5945,11 +5499,9 @@ end
 	local _learnAt = 0
 	local _lastLeadV = Vector3.zero
 
-	-- Lecturas del objetivo cacheadas UNA vez por frame (cada lectura de propiedad cruza a C++)
 	local _cPos, _cLook, _cVel = Vector3.zero, Vector3.zAxis, Vector3.zero
-	-- RaycastParams compartido (un solo objeto para todos los raycasts)
 	local _rayParams, _rayMyChar, _rayTargetRoot, _rayTargetChar
-	local _stepLead = Vector3.zero   -- adelanto calculado en step(), reutilizado por la segunda pasada (refresh)
+	local _stepLead = Vector3.zero
 	local _lastStepAt, _lastRefreshAt = 0, 0
 	local _cachedMyRoot
 	local _lastCorr = Vector3.zero
@@ -5971,106 +5523,82 @@ end
 		RESCORE_INTERVAL = 12,
 		CAMERA_SMOOTH = 1,
 
-		-- Prediccion / anti-retraso -------------------------------------------------
 		PREDICT_MIN_TIME = 0.03,
-		PREDICT_MAX_TIME = 0.30,   -- tope del ping usado (antes 0.12)
-		PING_SMOOTH = 0.3,		 -- suavizado del ping: evita que el adelanto "respire" con cada pico
-		LEAD_EXTRA_TIME = 0.10,	-- retraso de interpolacion que el ping no incluye. CALIBRALO en directo
-								   -- con [ y ] (ver CAL_*): a 1000+ studs/s 30 ms de error = 30 studs
-		CATCHUP_BOOST = 0.15,	  -- "superarlo por poquito": +15% sobre el adelanto...
-		CATCHUP_MAX_EXTRA = 2,	 -- ...pero nunca mas de estos studs de extra (evita pasarse a alta velocidad)
+		PREDICT_MAX_TIME = 0.30,
+		PING_SMOOTH = 0.3,
+		LEAD_EXTRA_TIME = 0.10,
+		CATCHUP_BOOST = 0.15,
+		CATCHUP_MAX_EXTRA = 2,
 
-		PREDICT_MAX_DIST = 45,		 -- adelanto horizontal maximo en movimiento normal (antes 4)
-		PREDICT_MAX_DIST_STEADY = 1200, -- idem cuando el movimiento es sostenido y en linea recta (tpwalk, vuelo)
-		PREDICT_MAX_FALL = 12,		 -- adelanto vertical hacia abajo en movimiento normal (antes 3)
-		PREDICT_MAX_RISE = 12,		 -- idem hacia arriba (antes 0): el raycast protege de suelo y techo
-		PREDICT_MAX_VERT_STEADY = 300, -- adelanto vertical (arriba/abajo) en movimiento sostenido (vuelo)
-		MAX_SANE_SPEED = 250,		  -- velocidad maxima creible en movimiento normal (antes 70)
-		MAX_STEADY_SPEED = 6500,	   -- idem si es sostenido y coherente (tpwalk 500 = 5016 studs/s)
-		MAX_MATCH_SPEED = 400,		 -- tope de la velocidad que copias a tu propio cuerpo
+		PREDICT_MAX_DIST = 45,
+		PREDICT_MAX_DIST_STEADY = 1200,
+		PREDICT_MAX_FALL = 12,
+		PREDICT_MAX_RISE = 12,
+		PREDICT_MAX_VERT_STEADY = 300,
+		MAX_SANE_SPEED = 250,
+		MAX_STEADY_SPEED = 6500,
+		MAX_MATCH_SPEED = 400,
 
-		-- Estimacion de velocidad (ventana corta = respuesta, larga = direccion estable)
 		VEL_WINDOW_SHORT = 0.04,
 		VEL_WINDOW_LONG = 0.14,
-		VEL_ACCEL_RATIO = 3,	   -- cuanto puede superar la ventana corta a la larga (arranques rapidos)
-		VEL_STALE_TIME = 0.25,	 -- hueco mayor entre muestras = historial descartado
-		TELEPORT_SPEED = 12000,	-- paso entre frames que implicaria mas studs/s que esto = blink, no velocidad
-		SHORT_SAMPLES = 4,		 -- muestras minimas de la ventana corta para fiarse de ella
-		SHORT_COHERENCE = 0.95,	-- recorrido recto en la ventana corta -> respuesta inmediata a giros
-		MAX_STEP_SHARE = 0.65,	 -- un movimiento real reparte el desplazamiento en varios pasos; si UN solo
-								   -- paso aporta mas que esta fraccion es un salto (hop de otro bang, tp)
-		BLINK_MIN_STEP = 6,		-- un paso menor que esto nunca es blink por si solo...
-		BLINK_RATIO = 6,		   -- ...pero uno mayor que 6x el ritmo reciente SI (salto discreto, no velocidad)
-		MIN_LEAD_SPEED = 3,		-- por debajo: sin adelanto (ruido, animaciones en idle)
-		FULL_LEAD_SPEED = 9,	   -- a partir de aqui: adelanto completo (rampa suave entre ambos)
+		VEL_ACCEL_RATIO = 3,
+		VEL_STALE_TIME = 0.25,
+		TELEPORT_SPEED = 12000,
+		SHORT_SAMPLES = 4,
+		SHORT_COHERENCE = 0.95,
+		MAX_STEP_SHARE = 0.65,
+		BLINK_MIN_STEP = 6,
+		BLINK_RATIO = 6,
+		MIN_LEAD_SPEED = 3,
+		FULL_LEAD_SPEED = 9,
 
-		-- Velocidad que reporta el motor (AssemblyLinearVelocity): exacta e instantanea en jugadores
-		-- normales, pero ~0 en dashes por CFrame y basura en flingers. Solo se usa si ha COINCIDIDO
-		-- con el movimiento real medido (confianza = media movil de coincidencias).
-		REPORT_MIN_SPEED = 8,	  -- solo se compara cuando el objetivo se mueve al menos asi
-		REPORT_RATIO_MIN = 0.4,	-- coincide si su rapidez esta entre 0.4x y 2.5x la medida
-		REPORT_RATIO_MAX = 2.5,	--   (y apunta en la misma direccion)
-		REPORT_TRUST = 0.7,		-- confianza minima para usarla en lugar de la medida
+		REPORT_MIN_SPEED = 8,
+		REPORT_RATIO_MIN = 0.4,
+		REPORT_RATIO_MAX = 2.5,
+		REPORT_TRUST = 0.7,
 
-		-- "Sostenido" = misma direccion y rapidez durante un rato -> adelanto completo y topes altos
 		STEADY_TIME = 0.03,
-		STEADY_COHERENCE = 0.85,   -- desplazamiento / recorrido en la ventana (1 = linea recta, 0 = jitter)
+		STEADY_COHERENCE = 0.85,
 		STEADY_MIN_SPEED = 10,
-		-- Antes de ser "sostenido" el adelanto se atenua: confianza = t / (t + TRUST_TIME), con t = tiempo
-		-- moviendose de forma consistente. Cae a 0 al invertir el movimiento o con jitter/zigzag.
 		TRUST_TIME = 0.015,
 
-		CAL_STEP = 0.005,		  -- calibracion en directo: segundos por pulsacion de [ o ]
-		CAL_STEP_FINE = 0.001,	 -- idem manteniendo Shift
+		CAL_STEP = 0.005,
+		CAL_STEP_FINE = 0.001,
 
-		-- Ganancia del adelanto aprendida en vivo: cada prediccion se compara, cuando madura (tras el
-		-- horizonte del adelanto), con lo que el objetivo hizo DE VERDAD en el flujo visible. Se elige la
-		-- ganancia que mas veces habria caido dentro de HIT_RADIUS: 1.0 contra un runner en recta, mucho
-		-- menos contra uno que cambia de direccion cada instante (ahi el adelanto completo se pasa).
 		GAIN_LEARNING = true,
-		SLOW_LEAD = 0.5,		   -- fraccion del adelanto para enemigos LENTOS: quien camina cambia de direccion cada
-		SLOW_SPEED = 40,		   -- 0.2-0.8 s, asi que su horizonte util es mas corto. Rampa suave hasta el
-		FAST_SPEED = 160,		  -- adelanto completo a FAST_SPEED (tpwalk, vuelo y dashes sostienen su movimiento)
-		HIT_RADIUS = 4,			-- alcance efectivo de tus golpes en studs (ajustalo a tu juego)
-		LEARN_TIME = 1.2,		  -- memoria del aprendizaje en segundos
-		GAIN_SMOOTH = 0.15,		-- rapidez con la que la ganancia sigue a la mejor candidata
-		GAIN_CANDIDATES = { 1, 0.85, 0.7, 0.5, 0.3, 0.15, 0 },  -- en orden de preferencia (empate -> la primera)
+		SLOW_LEAD = 0.5,
+		SLOW_SPEED = 40,
+		FAST_SPEED = 160,
+		HIT_RADIUS = 4,
+		LEARN_TIME = 1.2,
+		GAIN_SMOOTH = 0.15,
+		GAIN_CANDIDATES = { 1, 0.85, 0.7, 0.5, 0.3, 0.15, 0 },
 
-		-- Aceleracion: el adelanto sigue curvas (centripeta), frenadas y arcos de salto en vez de ir recto.
-		-- Solo se usa si la velocidad cambia de forma SUAVE (un salto brusco de velocidad, como el de un
-		-- tpwalk al pulsar, no es aceleracion constante y haria que te pasaras).
 		ACCEL_MODEL = true,
-		ACC_WINDOW = 0.06,		 -- cada tramo de velocidad; la aceleracion sale de comparar los dos ultimos
-		ACC_MAX_DELTA = 0.5,	   -- cambio de velocidad por tramo / velocidad: mas que esto = brusco, se ignora
-		ACC_VERT_DELTA = 20,	   -- idem en vertical: siempre se acepta hasta este cambio (studs/s) por tramo
-								   -- (la gravedad de un salto son ~12 por tramo; un despegue son 50)
-		ACC_MIN_SPEED = 60,		-- la curvatura horizontal solo se corrige por encima de esta velocidad: a menos,
-								   -- su efecto (pocos studs) es menor que el ruido; la vertical (gravedad) siempre
-		ACC_WINDOW_REPORTED = 0.03, -- ventana de la aceleracion derivada de la velocidad fisica (mas larga = mas promediada)
-		ACC_PERSIST_REPORTED = 0.04, -- idem cuando sale de la velocidad fisica exacta (sin ruido de posicion)
-		ACC_PERSIST = 0.12,		-- la aceleracion debe repetirse igual durante este tiempo: un giro puntual dura
-								   -- 2-3 frames y NO es aceleracion; una orbita, un salto o una frenada si
-		ACC_SMOOTH = 0.3,		  -- suavizado (0..1) de la aceleracion estimada
-		ACC_CANDIDATES = { 1, 0.5, 0 },  -- cuanta correccion por aceleracion aplicar; tambien se APRENDE por enemigo:
-								   -- 1 en orbitas/arcos (aceleracion constante), menos en vuelo con inercia (decae)
+		ACC_WINDOW = 0.06,
+		ACC_MAX_DELTA = 0.5,
+		ACC_VERT_DELTA = 20,
+		ACC_MIN_SPEED = 60,
+		ACC_WINDOW_REPORTED = 0.03,
+		ACC_PERSIST_REPORTED = 0.04,
+		ACC_PERSIST = 0.12,
+		ACC_SMOOTH = 0.3,
+		ACC_CANDIDATES = { 1, 0.5, 0 },
 
-		RAY_MIN_LEAD = 3,		  -- adelantos menores que esto (studs) no gastan raycast contra paredes/suelo
-		MAX_UPDATE_HZ = 150,	   -- tope de actualizaciones por segundo (pantallas de 240 Hz no ganan nada mas)
+		RAY_MIN_LEAD = 3,
+		MAX_UPDATE_HZ = 150,
 
-		LEAD_WALL_MARGIN = 1.5,	-- el adelanto no atraviesa paredes/suelo (deja este margen)
-		DOUBLE_UPDATE = true,	  -- re-aplicar el tp tras la fisica (Heartbeat), justo antes de replicar
+		LEAD_WALL_MARGIN = 1.5,
+		DOUBLE_UPDATE = true,
 
-		-- Freno anti bang-mutuo: si el rival tambien te hace bang, "detras de el" cambia de lado en cada
-		-- ciclo y la oscilacion crece sin limite. Con varios giros bruscos seguidos, mantienes posicion.
 		FLIP_GUARD = true,
-		FLIP_SNAP_DOT = -0.5,	  -- giro brusco = su mirada rota mas de 120 grados en un frame
-		FLIP_MAX_SPEED = 30,	   -- solo cuenta giros si el objetivo NO tiene velocidad sostenida: en un bang mutuo rebota
-								   -- sin ir a ningun sitio; un volador (IY) que martillea W/S si la tiene y no debe disparar el freno
+		FLIP_SNAP_DOT = -0.5,
+		FLIP_MAX_SPEED = 30,
 		FLIP_WINDOW = 1.0,
-		FLIP_LIMIT = 4,			-- giros bruscos dentro de la ventana para activar el freno
-		FLIP_HOLD_TIME = 1.0,	  -- cuanto tiempo mantienes posicion
-		FLIP_RELEASE_GRACE = 0.4,  -- al empezar, se ignora lo que llegue del objetivo (va retrasado por la red)
-		FLIP_RELEASE_DIST = 14,	-- pasada la gracia, si el objetivo se desplaza mas que esto, se suelta
+		FLIP_LIMIT = 4,
+		FLIP_HOLD_TIME = 1.0,
+		FLIP_RELEASE_GRACE = 0.4,
+		FLIP_RELEASE_DIST = 14,
 
 		BEHIND_DISTANCE = 2.8,
 		HEIGHT_OFFSET = 0,
@@ -6134,8 +5662,6 @@ end
 		return _pingValue
 	end
 
-	-- Velocidad media sobre una ventana de tiempo. Devuelve la velocidad y el indice de la
-	-- muestra mas antigua usada (para calcular la coherencia del recorrido).
 	local function windowVelocity(window)
 		local n = #_hT
 		if n < 2 then return Vector3.zero, 1 end
@@ -6146,14 +5672,12 @@ end
 		return (_hP[n] - _hP[j]) / span, j
 	end
 
-	-- Una lectura de CFrame + una de velocidad por pasada; el resto del codigo usa estas copias
 	local function cacheTarget(root)
 		local cf = root.CFrame
 		_cPos, _cLook = cf.Position, cf.LookVector
 		_cVel = root.AssemblyLinearVelocity
 	end
 
-	-- Velocidad media entre las edades [ageNear, ageFar] (segundos atras) del historial
 	local function velocityBetween(ageNear, ageFar)
 		local n = #_hT
 		local now = _hT[n]
@@ -6166,16 +5690,12 @@ end
 		return (_hP[iNear] - _hP[iFar]) / span
 	end
 
-	-- Longitud del paso entre las muestras i-1 e i (escalar: sin crear Vector3)
 	local function stepLen(i)
 		local a, b = _hP[i], _hP[i - 1]
 		local dx, dy, dz = a.X - b.X, a.Y - b.Y, a.Z - b.Z
 		return math.sqrt(dx * dx + dy * dy + dz * dz)
 	end
 
-	-- Coherencia y reparto del recorrido de las muestras [from..n]:
-	--   coherencia = desplazamiento neto / recorrido total (1 = recta, ~0 = jitter / zigzag / fling)
-	--   reparto	= el paso mas grande / recorrido total (1 = un solo salto, ~1/pasos = movimiento continuo)
 	local function pathStats(from)
 		local n = #_hT
 		local path, biggest = 0, 0
@@ -6188,11 +5708,6 @@ end
 		return (_hP[n] - _hP[from]).Magnitude / path, biggest / path
 	end
 
-	-- Muestrea la posicion del objetivo y estima su velocidad real. UNA vez por frame.
-	-- Funciona con dashes/tpwalk por CFrame, donde AssemblyLinearVelocity vale ~0 aunque el
-	-- jugador vaya rapidisimo. La DIRECCION sale de la ventana larga (estable) y la RAPIDEZ de la
-	-- corta (reacciona rapido): al frenar o invertir el movimiento el adelanto cae a 0 en
-	-- 2-3 frames en vez de apuntar al lado equivocado.
 	local function updateTracker(targetRoot)
 		local now = os.clock()
 		local pos = _cPos
@@ -6210,8 +5725,6 @@ end
 			local step = (pos - _hP[n]).Magnitude
 			local blink = frameDt > PB.VEL_STALE_TIME or step > PB.TELEPORT_SPEED * frameDt
 			if not blink and step > PB.BLINK_MIN_STEP and n >= 4 then
-				-- un paso mucho mayor que el ritmo reciente es un salto discreto (tp corto, hop de otro
-				-- bang...), no velocidad: leerlo como velocidad realimenta al pasarte del salto
 				local recent = 0
 				for i = 2, n do
 					recent = recent + stepLen(i)
@@ -6220,7 +5733,6 @@ end
 			end
 
 			if blink then
-				-- blink / respawn / hitch largo / salto discreto: descarta el historial
 				table.clear(_hT)
 				table.clear(_hP)
 				table.clear(_hV)
@@ -6244,9 +5756,6 @@ end
 			table.remove(_hV, 1)
 		end
 
-		-- Historial corto (recien adquirido o tras un salto) con pasos grandes: sin base para saber si es
-		-- velocidad o un salto discreto, asi que no se acepta como movimiento hasta confirmarlo con
-		-- varias muestras. Los pasos pequenos (caminar, dashes normales) se aceptan al instante.
 		if #_hT < 4 then
 			for i = 2, #_hT do
 				if stepLen(i) > PB.BLINK_MIN_STEP then
@@ -6270,8 +5779,6 @@ end
 		local cohShort, shareShort = pathStats(firstS)
 		local continuous = shareLong <= PB.MAX_STEP_SHARE
 
-		-- Recorrido RECTO en la ventana corta: la velocidad corta ya es fiable en cualquier direccion,
-		-- asi que tras un giro se responde en ~3 frames sin esperar a que la ventana larga lo confirme.
 		local straight = last - firstS + 1 >= PB.SHORT_SAMPLES
 			and speedShort >= PB.MIN_LEAD_SPEED
 			and cohShort >= PB.SHORT_COHERENCE
@@ -6283,13 +5790,11 @@ end
 			local dir = vLong / speedLong
 			along = vShort:Dot(dir)
 			if not straight then
-				-- direccion estable de la ventana larga, rapidez de la corta (frena/invierte -> 0)
 				vel = dir * math.clamp(along, 0, speedLong * PB.VEL_ACCEL_RATIO)
 			end
 		end
 		_trackVel = vel
 
-		-- "Sostenido": rapido y en linea recta durante un rato (ventana corta si es recta, si no la larga)
 		local steadySpeed = straight and speedShort or speedLong
 		local steadyCoh = straight and 1 or (continuous and cohLong or 0)
 		if steadySpeed >= PB.STEADY_MIN_SPEED and steadyCoh >= PB.STEADY_COHERENCE then
@@ -6298,13 +5803,10 @@ end
 			_steadyFor = 0
 		end
 
-		-- Aceleracion: velocidad del tramo reciente vs la del tramo anterior (mismo ancho W)
 		if PB.ACCEL_MODEL then
 			local W = PB.ACC_WINDOW
 			local vNew, vOld, span
 			if _agree >= PB.REPORT_TRUST then
-				-- El motor reporta bien la velocidad de este objetivo: aceleracion directa de la reportada,
-				-- exacta y sin el retraso de las ventanas de posicion (vuelo por fuerzas, giros de camara)
 				local n = #_hT
 				local i = n
 				local WR = PB.ACC_WINDOW_REPORTED
@@ -6321,7 +5823,6 @@ end
 			local acc = Vector3.zero
 			if vNew and vOld and span and span > 1e-4 and continuous then
 				local delta = vNew - vOld
-				-- horizontal y vertical se validan por separado
 				local hNew = Vector3.new(vNew.X, 0, vNew.Z)
 				local hOld = Vector3.new(vOld.X, 0, vOld.Z)
 				local dh = Vector3.new(delta.X, 0, delta.Z)
@@ -6329,7 +5830,6 @@ end
 				local okV = math.abs(delta.Y) <= math.max(PB.ACC_MAX_DELTA * math.max(math.abs(vNew.Y), math.abs(vOld.Y)), PB.ACC_VERT_DELTA)
 				acc = Vector3.new(okH and delta.X / span or 0, okV and delta.Y / span or 0, okH and delta.Z / span or 0)
 			end
-			-- persistencia: misma direccion y magnitud parecida que la medicion anterior
 			local am, pm = acc.Magnitude, _accPrev.Magnitude
 			if am > 1 and pm > 1 and acc:Dot(_accPrev) >= 0.8 * am * pm and am <= 1.7 * pm and am >= 0.6 * pm then
 				_accFor = _accFor + frameDt
@@ -6341,8 +5841,6 @@ end
 			_trackAcc = _trackAcc:Lerp(acc, 1 - math.clamp(PB.ACC_SMOOTH, 0, 0.95))
 		end
 
-		-- Confianza en la velocidad reportada: sube rapido si coincide, baja despacio si no
-		-- (un cambio de direccion real descoordina medida y reporte durante 2-3 frames)
 		local reported = _cVel
 		if isSafeVector(reported) and speedLong >= PB.REPORT_MIN_SPEED then
 			local rs = reported.Magnitude
@@ -6351,7 +5849,6 @@ end
 			_agree = _agree + ((agrees and 1 or 0) - _agree) * (agrees and 0.25 or 0.06)
 		end
 
-		-- Tiempo moviendose de forma consistente (se reinicia al frenar, invertir o con jitter)
 		if straight or (continuous and speedLong >= PB.MIN_LEAD_SPEED and along >= 0.5 * speedLong and cohLong >= 0.6) then
 			_runFor = _runFor + frameDt
 		else
@@ -6363,15 +5860,10 @@ end
 		return _trackRoot == targetRoot and _steadyFor >= PB.STEADY_TIME
 	end
 
-	-- Topes altos de adelanto/velocidad: movimiento sostenido, O velocidad reportada ya validada contra
-	-- la posicion (no hace falta esperar tras cada cambio de tecla: la fisica ya dice la verdad)
 	local function allowsFast(targetRoot)
 		return _trackRoot == targetRoot and (_steadyFor >= PB.STEADY_TIME or _agree >= PB.REPORT_TRUST)
 	end
 
-	-- Velocidad que usamos del objetivo. Si el motor ha demostrado reportarla bien, se usa tal cual
-	-- (reaccion instantanea al frenar o girar). Si no, la medida por posicion, atenuada hasta que el
-	-- movimiento lleve un rato siendo consistente.
 	local function getTargetVelocity(targetRoot)
 		local tracked = _trackRoot == targetRoot
 		local steady = isSteady(targetRoot)
@@ -6384,7 +5876,6 @@ end
 			velocity = velocity * (_runFor / (_runFor + PB.TRUST_TIME))
 		end
 
-		-- zona muerta suave: el ruido y las animaciones en idle no generan adelanto
 		local speed = velocity.Magnitude
 		local k = math.clamp((speed - PB.MIN_LEAD_SPEED) / (PB.FULL_LEAD_SPEED - PB.MIN_LEAD_SPEED), 0, 1)
 		if k <= 0 then return Vector3.zero end
@@ -6397,11 +5888,6 @@ end
 		return velocity
 	end
 
-	-- Velocidad horizontal que copiamos a nuestro cuerpo. Solo con movimiento SOSTENIDO del objetivo
-	-- (es donde aporta: la fisica te arrastra a su ritmo entre un tp y el siguiente). Fuera de eso
-	-- devuelve nil y se conserva tu velocidad propia: copiar velocidades inestables se realimenta
-	-- cuando el rival hace lo mismo (cada uno lee la velocidad del otro y se amplifican).
-	-- Sin boost: el "superarlo" va solo en la posicion.
 	local function matchedFlatVelocity(targetRoot)
 		if not isSteady(targetRoot) then return nil end
 		local v = getTargetVelocity(targetRoot)
@@ -6412,8 +5898,6 @@ end
 		return flat
 	end
 
-	-- Recorta el adelanto si hay pared/suelo/techo en medio, para no meterte en la geometria.
-	-- Un unico RaycastParams reutilizado; sin raycast si el adelanto es pequeno.
 	local function clampLeadToWalls(origin, lead, targetRoot)
 		local length = lead.Magnitude
 		if length < PB.RAY_MIN_LEAD then return lead end
@@ -6426,7 +5910,7 @@ end
 		end
 		if _rayTargetRoot ~= targetRoot then
 			_rayTargetRoot, _rayTargetChar = targetRoot, targetRoot.Parent
-			_rayMyChar = false -- fuerza a rehacer el filtro
+			_rayMyChar = false
 		end
 		if _rayMyChar ~= myChar then
 			_rayMyChar = myChar
@@ -6440,9 +5924,6 @@ end
 		return lead * (math.clamp(hit.Distance - PB.LEAD_WALL_MARGIN, 0, length) / length)
 	end
 
-	-- Una vez por frame: evalua las predicciones maduras y registra la de este frame.
-	-- Aprende dos ganancias: la del adelanto completo (_gain) y la de la correccion por aceleracion
-	-- (_accGain), cada una eligiendo la candidata que mas veces habria caido dentro de HIT_RADIUS.
 	local function learnLead(now, pos, leadV, corr, horizon)
 		local frameDt = (_learnAt > 0) and (now - _learnAt) or 0
 		_learnAt = now
@@ -6452,7 +5933,6 @@ end
 		local alpha = math.min(frameDt / PB.LEARN_TIME, 0.25)
 
 		while _qCount > 0 and _qM[_qHead] <= now do
-			-- aritmetica escalar: sin crear Vector3 en el bucle de candidatas
 			local p0, v0, c0 = _qP[_qHead], _qL[_qHead], _qC[_qHead]
 			local dx, dy, dz = pos.X - p0.X, pos.Y - p0.Y, pos.Z - p0.Z
 			local fx, fy, fz = v0.X + c0.X * _accGain, v0.Y + c0.Y * _accGain, v0.Z + c0.Z * _accGain
@@ -6461,7 +5941,7 @@ end
 				local ex, ey, ez = dx - fx * g, dy - fy * g, dz - fz * g
 				_gScore[k] = _gScore[k] + (1 / (1 + (ex * ex + ey * ey + ez * ez) * invR2) - _gScore[k]) * alpha
 			end
-			if c0.X * c0.X + c0.Y * c0.Y + c0.Z * c0.Z > 1 then -- sin correccion no hay nada que aprender sobre ella
+			if c0.X * c0.X + c0.Y * c0.Y + c0.Z * c0.Z > 1 then
 				for k = 1, #acands do
 					local a = acands[k]
 					local ex = dx - (v0.X + c0.X * a) * _gain
@@ -6486,7 +5966,6 @@ end
 		end
 		_accGain = _accGain + (acands[abest] - _accGain) * PB.GAIN_SMOOTH
 
-		-- un objetivo quieto no genera predicciones que evaluar (todas las candidatas empatarian)
 		local idle = leadV.X * leadV.X + leadV.Y * leadV.Y + leadV.Z * leadV.Z < 0.0625
 		if not idle and _qCount < Q_CAP then
 			local i = (_qHead + _qCount - 1) % Q_CAP + 1
@@ -6495,9 +5974,6 @@ end
 		end
 	end
 
-	-- Desplazamiento esperado en t segundos con velocidad v y aceleracion a.
-	--  Horizontal: avance en su direccion (si frena, se detiene en vez de dar marcha atras) + curvatura
-	--  centripeta. Vertical aparte: la gravedad no frena el avance horizontal de un salto.
 	local function displacementWithAccel(v, a, t)
 		local vh = Vector3.new(v.X, 0, v.Z)
 		local ah = Vector3.new(a.X, 0, a.Z)
@@ -6515,7 +5991,6 @@ end
 
 		local tv = t
 		local ay = a.Y
-		-- caida libre (|ay| ~ gravedad): sigue pasando por el apice. Si no, frenar = detenerse.
 		local gravity = workspace.Gravity
 		if v.Y * ay < 0 and math.abs(ay + gravity) > 0.25 * gravity then
 			tv = math.min(t, math.abs(v.Y / ay))
@@ -6527,14 +6002,12 @@ end
 		local velocity = getTargetVelocity(targetRoot)
 		local steady = allowsFast(targetRoot)
 
-		-- objetivo quieto (zona muerta): sin adelanto, nada que calcular
 		if velocity.X == 0 and velocity.Y == 0 and velocity.Z == 0 then
 			_lastLeadV, _lastCorr = Vector3.zero, Vector3.zero
 			_lastHorizon = PB.LEAD_EXTRA_TIME
 			return _cPos
 		end
 
-		-- El objetivo en el servidor va por delante de lo que ves: ping + interpolacion.
 		local t = math.clamp(getPing(), PB.PREDICT_MIN_TIME, PB.PREDICT_MAX_TIME) + PB.LEAD_EXTRA_TIME
 		_lastHorizon = t
 		local leadV = velocity * t
@@ -6545,8 +6018,6 @@ end
 		local corr = Vector3.zero
 		if PB.ACCEL_MODEL and _trackRoot == targetRoot and _accFor >= (_accFromReported and PB.ACC_PERSIST_REPORTED or PB.ACC_PERSIST) and _trackAcc.Magnitude > 1 then
 			local withAcc = displacementWithAccel(velocity, _trackAcc, t)
-			-- la correccion nunca supera la mitad del avance a velocidad constante (protege del ruido):
-			-- por separado en horizontal y en vertical (+4 studs de holgura para el arco de un salto)
 			local raw = withAcc - leadV
 			local ch = Vector3.new(raw.X, 0, raw.Z)
 			local capH = 0.5 * Vector3.new(leadV.X, 0, leadV.Z).Magnitude
@@ -6557,7 +6028,6 @@ end
 		_lastLeadV, _lastCorr = leadV, corr
 		local lead = leadV + corr * _accGain
 
-		-- "Superarlo por poquito": extra proporcional pero con tope absoluto en studs
 		local len = lead.Magnitude
 		if len > 1e-3 then
 			lead = lead * ((len + math.min(len * PB.CATCHUP_BOOST, PB.CATCHUP_MAX_EXTRA)) / len)
@@ -6584,7 +6054,6 @@ end
 
 	resetLearner()
 
-	-- Devuelve: posición prevista, velocidad plana copiable (o nil) y hacia dónde mira
 	GH.Predecir = function(root)
 		cacheTarget(root)
 		updateTracker(root)
@@ -6673,7 +6142,6 @@ end
 
 GH.PEGADO_DISTANCIA = 120
 
--- Passive Bang mueve el cuerpo mientras está enganchado: el agarre de aquí no compite con él
 function GH.PassiveBangActivo()
 	local api = rawget(ENV, "AFO_PASSIVEBANG_API")
 
@@ -6684,7 +6152,6 @@ function GH.PassiveBangActivo()
 	return ok and activo == true
 end
 
--- Objetivo del dash: el del Lock o, sin Lock, el jugador más centrado en la mira
 function GH.ObjetivoDash(dir, rango)
 	local function sirve(r, cono)
 		if not r then return nil end
@@ -6697,7 +6164,6 @@ function GH.ObjetivoDash(dir, rango)
 
 		local centrado = dir:Dot(d / dist)
 
-		-- muy cerca basta con tenerlo delante
 		return centrado >= (dist <= 18 and 0.3 or cono) and centrado or nil
 	end
 
@@ -6775,7 +6241,6 @@ local function PasoAgarre(dt)
 	local nuevaPos
 	local velObj
 
-	-- siempre apareces encima del rival y bajas sobre él: lo tocas antes que al suelo
 	if ag.fase == "cabeza" and ahora >= ag.cabezaHasta then
 		ag.fase = "suelta"
 		ag.tSuelta = ahora
@@ -6793,7 +6258,6 @@ local function PasoAgarre(dt)
 			entradaY = math.max(entradaY, suelo.Position.Y + AGARRE_ALCANCE_VERTICAL + AGARRE_MARGEN_SUELO)
 		end
 
-		-- con techo bajo, no aparecer metido en él
 		local techo = workspace:Raycast(troot.Position,
 			Vector3.new(0, entradaY - troot.Position.Y + 2.5, 0), ag.params)
 
@@ -6898,7 +6362,6 @@ local function MegaPaso(dt)
 		return
 	end
 
-	-- sigue al posible objetivo mientras vuelas: así la predicción ya es exacta al hacer el dash
 	if isFloating then
 		local cam = workspace.CurrentCamera
 		local mira = cam and (GH.DireccionMira(cam) or cam.CFrame.LookVector)
@@ -6973,23 +6436,20 @@ function IniciarDash(tipo)
 
 	if not cam then return end
 
-	local dir = DireccionDash(tipo, cam)
+	local dir = GH.DirDash(tipo)
 
 	if not dir then return end
 
-	-- ya pegado: te engancha al objetivo en vez de lanzarte la distancia completa del dash
 	if tipo == "adelante" and GH.PassiveBangActivo() then return end
 
-	-- la distancia es en línea recta (3D) y la mira se toma tal cual, sin la zona muerta vertical del dash
 	local pegado = tipo == "adelante" and GH.PEGADO_DISTANCIA > 0
 		and GH.ObjetivoDash(GH.DireccionMira(cam) or cam.CFrame.LookVector, GH.PEGADO_DISTANCIA)
 
 	if pegado then
 		dash.tipo, dash.dir, dash.t0 = tipo, dir, ahora
-		dash.inerciaFin = 0
 		dash.listo = ahora + ENFRIAMIENTO_DASH
 		IniciarAgarre(pegado)
-		PasoAgarre(0) -- aparece en este mismo instante, sin esperar al siguiente frame
+		PasoAgarre(0)
 
 		return
 	end
@@ -7022,7 +6482,6 @@ function IniciarDash(tipo)
 
 	dash.v0, dash.c = ResolverImpulso(distancia, dash.dur, vSalida)
 	dash.fin = ahora + dash.dur
-	dash.inerciaFin = dash.fin + GH.INERCIA_DASH
 	dash.sinSuelo = dash.fin + 0.4
 	dash.listo = ahora + ENFRIAMIENTO_DASH
 
@@ -7368,9 +6827,6 @@ local function ActivarAntigravedad(estilo)
 	GH.tSuelo = 0
 	FX.Cancelar()
 
-	-- diagnóstico: punto donde se activó el vuelo
-	GH.diag = { pos = rootPart.Position, t = tick() }
-
 	if estilo == "fly" then
 		GH.despegado = not GH.EstaEnElSuelo()
 		ascenso.dur = 0
@@ -7619,13 +7075,10 @@ end
 
 function GH.ResetSuavizados()
 	GH.cz.sync = false
-	vuelo.wish = Vector3.zero
-	vuelo.rampa = 0
 	vuelo.ult = 0
 	dash.ult = tick()
 	GH.gyroYaw = nil
 	GH.gyroPitch = nil
-	GH.pitchMov = nil
 	GH.gUY = nil
 	GH.aimSuave = nil
 	GH.yawSuave = nil
@@ -7659,7 +7112,6 @@ function GH.Reparar()
 
 	dash.fin = 0
 	dash.buffer = 0
-	dash.inerciaFin = 0
 	ascenso.dur = 0
 	GH.FinMegaSubida()
 	FX.Cancelar()
@@ -7730,15 +7182,6 @@ function GH.Guardian(dt)
 
 			if (pos - g.ultPos).Magnitude > GH.UMBRAL_TELEPORTE + rap * math.clamp(dt, 1 / 60, 0.1) * 4 then
 				GH.ResetSuavizados()
-
-				-- diagnóstico: solo avisa, no mueve nada
-				local d = GH.diag
-
-				if d then
-					warn(string.format("[GP] salto de %.0f studs, quedó a %.0f del punto de activación (%.1f s antes). volando=%s dash=%s mega=%s 4D=%s",
-						(pos - g.ultPos).Magnitude, (pos - d.pos).Magnitude, tick() - d.t,
-						tostring(isFloating), tostring(tick() < dash.fin), tostring(mega.activo), tostring(V4D.Activo())))
-				end
 			end
 		end
 
@@ -7789,7 +7232,6 @@ function GH.Enderezar()
 	local cf = rootPart.CFrame
 	local plano = Vector3.new(cf.LookVector.X, 0, cf.LookVector.Z)
 
-	-- acostado boca arriba o boca abajo el LookVector es vertical: el frente sale del lado derecho
 	if plano.Magnitude <= 0.05 then
 		plano = Vector3.yAxis:Cross(Vector3.new(cf.RightVector.X, 0, cf.RightVector.Z))
 	end
@@ -7801,16 +7243,14 @@ function GH.Enderezar()
 	rootPart.AssemblyAngularVelocity = Vector3.zero
 end
 
--- Devuelve el personaje a como estaba antes de volar. "final" añade la pose y el script Animate,
--- que se dejan para después del fundido para que no haya un tirón.
 function GH.Restaurar(final)
-	DestruirFuerzas() -- quita fuerzas, giro, attachments y estelas; no quedan ni desactivados
+	DestruirFuerzas()
 	FX.LimpiarViento()
 
 	local b = GH.base
 
 	if not (b and b.hum == humanoid and humanoid.Parent) then return end
-	if rawget(ENV, "AFO_FLYSTATE") == true then return end -- Fly manda ahora sobre el cuerpo
+	if rawget(ENV, "AFO_FLYSTATE") == true then return end
 
 	for st, v in pairs(b.estados) do
 		pcall(humanoid.SetStateEnabled, humanoid, st, v)
@@ -7855,7 +7295,6 @@ function GH.PasoSalida()
 		GH.Restaurar(false)
 	end
 
-	-- espera al fundido de la pose y, si hubo caída épica, a que termine su animación
 	if not GH.salida or tick() - GH.salida < 0.8 or tick() < (GH.finAterrizaje or 0) then return end
 
 	GH.salida = nil
@@ -7966,8 +7405,6 @@ function M.Start(Keys)
 			end
 		elseif kc == GH.TECLA_BLOQUEO then
 			Pose.IniciarBloqueo()
-		elseif kc == GH.CAZA.TECLA_ALTERNAR then
-			GH.CazaAlternar()
 		elseif kc == Enum.KeyCode.A or kc == Enum.KeyCode.D or kc == Enum.KeyCode.S or kc == Enum.KeyCode.LeftControl then
 			GH.CazaToque(kc)
 
@@ -8121,7 +7558,6 @@ function M.Start(Keys)
 
 	table.insert(_conns, renderConn)
 
-	-- reaplica el agarre tras la física, justo antes de replicar al servidor
 	table.insert(_conns, RunService.Heartbeat:Connect(function()
 		local ag = mega.agarre
 
@@ -8366,9 +7802,22 @@ end
 			end
 		else
 			tEntrada = nil
-			rootPart.AssemblyLinearVelocity = Vector3.zero
+
+			if ascenso.dur <= 0 then
+				rootPart.AssemblyLinearVelocity = Vector3.zero
+			end
 
 			v = Vector3.zero
+		end
+
+		if ascenso.dur > 0 then
+			local k = (ahora - ascenso.t0) / ascenso.dur
+
+			if k < 1 then
+				v = Vector3.new(v.X, math.max(v.Y, ascenso.v0 * (1 - k) ^ POTENCIA_ASCENSO), v.Z)
+			else
+				ascenso.dur = 0
+			end
 		end
 
 		z.vel, z.speed = v, v.Magnitude
@@ -8458,10 +7907,8 @@ pcall(function() RunService:UnbindFromRenderStep("AFO_Camara360") end)
 		return (a + math.pi) % (2 * math.pi) - math.pi
 	end
 
-	-- La 360, el Lock y SoftAim conviven por turnos: 360 (Camera+1), Lock (Camera+2), SoftAim (Camera+3)
-	-- y sincronizar (Camera+4), que deja a la 360 donde apuntaron para que no vuelva a tirar hacia otro lado.
 	local rollPrevio, residual = 0, nil
-	local escrito = nil -- hacia dónde dejó mirando la 360 la cámara en este frame
+	local escrito = nil
 
 	local function hayLock()
 		local v = character and character:FindFirstChild("AFO_LockActive")
@@ -8552,7 +7999,6 @@ pcall(function() RunService:UnbindFromRenderStep("AFO_Camara360") end)
 
 		if not (EsFinito(foco) and EsFinito(rot.LookVector)) then return end
 
-		-- cuánto está inclinada la imagen respecto a una cámara derecha (la del Lock)
 		rollPrevio = envolver(math.cos(pitch) < 0 and roll + math.pi or roll)
 
 		cam.CFrame = rot + (foco - rot.LookVector * dist)
@@ -8563,14 +8009,12 @@ pcall(function() RunService:UnbindFromRenderStep("AFO_Camara360") end)
 	local function sincronizar(dt)
 		local cam = workspace.CurrentCamera
 
-		-- con Lock fijado, o si alguien más (SoftAim) movió la cámara después de la 360
 		if not (GH.camLibre and permitida(cam)
 			and (hayLock() or (escrito and (cam.CFrame.LookVector - escrito).Magnitude > 1e-5))) then
 			residual = nil
 			return
 		end
 
-		-- si estabas de cabeza al fijar, se endereza girando suave en vez de dar un salto
 		residual = (residual or rollPrevio) * math.exp(-C.SUAVE * dt)
 		if math.abs(residual) < 0.005 then residual = 0 end
 
@@ -8674,8 +8118,6 @@ end)()
 	local proximoRayo, finRayo = 0, nil
 	local ultMirada, ultArriba, ultH, ultV
 
-	-- Fundido sin CanvasGroup: se guarda la transparencia base de cada pieza y solo se
-	-- reescriben mientras dura el fundido
 	local piezas, indice = {}, {}
 	local alfaGrupo, progreso = 0, 0
 
@@ -8838,7 +8280,6 @@ end)()
 
 		local centro = UDim2.new(0.5, 0, 0, PAD + C)
 
-		-- corona de espinas oscuras con filo dorado, gira despacio
 		corona = caja(grupo, H.TAM, H.TAM, NEGRO, 1, 1)
 		corona.Position = centro
 
@@ -8890,7 +8331,6 @@ end)()
 		table.insert(marcas, { o = rombo(disco, 6, COLOR_AFO_CLARO, 4), dir = Y })
 		table.insert(marcas, { o = rombo(disco, 6, SANGRE, 4), dir = -Y })
 
-		-- ojo central: hacia donde miras
 		local mira = rombo(disco, 7, NEGRO, 6)
 		mira:FindFirstChildOfClass("UIStroke").Color = COLOR_AFO_CLARO
 		caja(disco, 2, 2, CARMESI, 7)
@@ -8956,7 +8396,6 @@ end)()
 		if not (barra and barra.Parent and enPantalla(barra)) then
 			barra = nil
 
-			-- si no aparece, cada vez se busca menos seguido (recorrer la interfaz cuesta)
 			if reloj >= proximaBusqueda then
 				barra = buscarBarra()
 				espera = barra and 1 or math.min(espera * 2, 8)
@@ -9029,7 +8468,6 @@ end)()
 			texto.Text = string.format("↔ %d°   ↕ %+d°", horizontal, vertical)
 		end
 
-		-- de cabeza: la corona y los numeros se tinen de carmesi
 		local alReves = cf.UpVector.Y < -0.05
 
 		if alReves ~= invertido then
@@ -9121,7 +8559,6 @@ end)()
 		local cf = cam.CFrame
 		local mirada, arriba = cf.LookVector, cf.UpVector
 
-		-- la esfera solo se redibuja si la camara ha girado
 		if not ultMirada or mirada:Dot(ultMirada) < 0.99998 or arriba:Dot(ultArriba) < 0.99998 then
 			ultMirada, ultArriba = mirada, arriba
 			esfera(cf)
