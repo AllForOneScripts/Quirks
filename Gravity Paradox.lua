@@ -1647,10 +1647,10 @@ local function ActualizarFuerzas()
 		local dtImp = math.clamp(ahora - dash.ult, 0, 0.1)
 		dash.ult = ahora
 
-		-- solo el dash adelante se guía; laterales y atrás van rectos (sin temblor)
-		if GH.CazaControl() and dash.tipo == "adelante" then
+		-- adelante se guía rápido; los laterales siguen la cámara con suavidad
+		if GH.CazaControl() and dash.tipo ~= "atras" then
 			local quiere = GH.DashGuiado(dash.tipo)
-			local mezcla = dash.dir:Lerp(quiere, 1 - math.exp(-18 * dtImp))
+			local mezcla = dash.dir:Lerp(quiere, 1 - math.exp(-(dash.tipo == "adelante" and 18 or 8) * dtImp))
 
 			dash.dir = mezcla.Magnitude > 0.05 and mezcla.Unit or quiere
 		end
@@ -7523,15 +7523,15 @@ end)()
 
 	local CFG = {
 		ARRANQUE_VEL = 3.5,      -- 0.96 -> 1.64 muy rápido
-		SALIDA_VEL = 1.0,        -- frenado normal 2.23 -> 2.40 (sin acelerar)
+		SALIDA_DUR = 0.3,        -- frenado normal 2.23 -> 2.40
+		SALIDA_FADE = 0.55,      -- desvanecido final del frenado normal
 		FRENO_SALIDA_VEL = 1.5,  -- forzoso, parte 1
 		FRENO_VEL = 1.6,         -- forzoso, animación 2
 		FADE_ACTIVAR = 0.7,      -- salida suave al final de la activación
 		SUBIDA_MEGA_VEL = 0.35,  -- loop 4.40-4.80 lento
-		ATRAS_DASH_VEL = 1.2,
+		ATRAS_DASH_VEL = 1.0,
 		BRAZOS_TRAS_CORTO = 1.8, -- quieto antes de cambiar de pose (+50 %)
 		BRAZOS_TRAS = 4.05,
-		ROTAR = 9,               -- s entre poses de quieto
 		CERCA_VEL = 2.0,         -- 0 -> 0.66
 		CERCA_VENTANA = 1.0,     -- s desde activar el vuelo
 		CERCA_ALTURA = 12,
@@ -7697,11 +7697,19 @@ end)()
 			return
 		end
 
-		if t.Length > 0 then pos = math.clamp(pos, 0, math.max(t.Length - 0.03, 0)) end
+		if t.Length > 0 then
+			pos = math.clamp(pos, 0, math.max(t.Length - 0.03, 0))
+
+			-- cerca del final se mueve solo por posición (no salta al inicio)
+			if vel > 0 and pos + vel * 0.06 >= t.Length then vel = 0 end
+		end
 
 		t:AdjustSpeed(vel)
 
-		if math.abs(t.TimePosition - pos) > 0.025 then t.TimePosition = pos end
+		-- a velocidades altas un cuadro de desfase es normal: no corregirlo
+		local margen = math.abs(vel) > 1.1 and math.abs(vel) * 0.06 or 0.025
+
+		if vel == 0 or math.abs(t.TimePosition - pos) > margen then t.TimePosition = pos end
 	end
 
 	-- una sola pasada de 'a' a 'b'; devuelve true al llegar
@@ -7757,7 +7765,7 @@ end)()
 		-- la de acercamiento se apaga sin avanzar: 0.5 s si falla, al instante si impacta
 		if S.e == "acercar" and e ~= "acercar" and p.acercar and activas[p.acercar] then
 			p.acercar:AdjustSpeed(0)
-			soltar(p.acercar, (golpeAcertado or S.impacto) and 0.1 or 0.5)
+			soltar(p.acercar, (golpeAcertado or S.impacto) and 0.15 or 0.5)
 		end
 
 		S.impacto = false
@@ -8056,8 +8064,8 @@ end)()
 			local t = p.dashAtras
 			local corta = (interrumpir and el > 0.1) or raton or bajando or subiendo
 
-			if corta or (t and t.Length > 0 and t.TimePosition >= math.min(0.92, t.Length) - 0.05) or el >= 0.92 / CFG.ATRAS_DASH_VEL then
-				S.fadeProx = corta and 0.15 or 0.3
+			if corta or el >= (largo(t, 0.9) - 0.25) / CFG.ATRAS_DASH_VEL then
+				S.fadeProx = corta and 0.15 or 0.25
 				cambiar("normal")
 			end
 		elseif e == "acercar" then
@@ -8160,7 +8168,20 @@ end)()
 			salidaFade = 0.1
 		elseif e == "salida" then
 			if S.fase == 1 then
-				if tramo(usa(p.rapido), 2.23, 2.40, CFG.SALIDA_VEL, el, 0.05) then cambiar("normal") end
+				-- llega a 2.40 frenando y se desvanece largo
+				local x = math.clamp(el / CFG.SALIDA_DUR, 0, 1)
+				local t = usa(p.rapido)
+
+				poner(t, 2.23 + 0.17 * math.sin(x * math.pi / 2),
+					0.17 * math.pi / 2 / CFG.SALIDA_DUR * math.cos(x * math.pi / 2), 0.08)
+
+				if x >= 1 then
+					if t then t:AdjustSpeed(0) end
+
+					S.fadeProx = CFG.SALIDA_FADE
+					S.suaveHasta = ahora + CFG.SALIDA_FADE
+					cambiar("normal")
+				end
 			end
 		elseif e == "freno" then
 			if S.fase == 1 then
@@ -8181,7 +8202,8 @@ end)()
 				end
 			end
 		elseif e == "atrasDash" then
-			poner(usa(p.dashAtras), math.min(el * CFG.ATRAS_DASH_VEL, 0.92), CFG.ATRAS_DASH_VEL, 0.1)
+			local t = usa(p.dashAtras)
+			poner(t, math.min(el * CFG.ATRAS_DASH_VEL, largo(t, 5) - 0.05), CFG.ATRAS_DASH_VEL, 0.1)
 			salidaFade = 0.25
 		elseif e == "baja" then
 			if baja == "rapida" then
@@ -8277,14 +8299,18 @@ end)()
 					local prob = math.clamp((vida() - CFG.VIDA_ALT) / (1 - CFG.VIDA_ALT), 0, 1) * 0.5
 
 					if not brazosElegido then
-						brazosElegido = (p.brazosAlt and math.random() < prob) and p.brazosAlt or T.bra
-						S.tPose = ahora
-					elseif ahora - S.tPose >= CFG.ROTAR then
-						-- rotación: con vida llena alterna siempre; con menos, cada vez menos
-						local otra = brazosElegido == T.bra and p.brazosAlt and math.random() < prob * 2
+						local alt
 
-						brazosElegido = otra and p.brazosAlt or T.bra
-						S.tPose = ahora
+						if S.ultimaPose == T.bra then
+							alt = math.random() < prob * 2 -- vida llena: alterna siempre
+						elseif S.ultimaPose == nil then
+							alt = math.random() < prob
+						else
+							alt = false -- tras la de brazos atrás tocan los cruzados
+						end
+
+						brazosElegido = (alt and p.brazosAlt) or T.bra
+						S.ultimaPose = brazosElegido
 					end
 
 					if brazosElegido == p.brazosAlt and prob <= 0 then brazosElegido = T.bra end
@@ -8333,7 +8359,7 @@ end)()
 		table.clear(normales)
 		marcaStun(true)
 
-		ID.dashAtras = ID.frenado
+		ID.dashAtras = 113322012415992
 
 		for nombre, id in pairs(ID) do
 			local accion = nombre == "quietoLargo" and Enum.AnimationPriority.Action2
@@ -8344,7 +8370,7 @@ end)()
 
 			if t then
 				t.Priority = accion
-				t.Looped = not (nombre:sub(1, 1) == "g" or nombre:sub(1, 5) == "activ")
+				t.Looped = not (nombre:sub(1, 1) == "g" or nombre:sub(1, 5) == "activ" or nombre == "dashAtras")
 				p[nombre] = t
 			end
 		end
@@ -8762,6 +8788,8 @@ end
 		ZONA_MUERTA_PITCH = 6,
 		SESGO_PITCH = 10,     -- la cámara en reposo mira algo hacia abajo
 		PITCH_TOPE = 50,      -- con esta mirada ya subes/bajas al máximo
+		LADEO = 24,           -- grados al ir a un lado
+		LADEO_RESPUESTA = 17, -- más alto = responde antes
 		DIST_GOLPE = 4.5,
 		ALCANCE_LOCK = 200,
 		GIRO = 45,
@@ -8936,6 +8964,8 @@ end
 		return actual + ((meta - actual + math.pi) % (2 * math.pi) - math.pi) * (1 - math.exp(-20 * dt))
 	end
 
+	local velRoll, giroSuave = 0, 0
+
 	GH.CazaOrientar = function(dt)
 		local z = GH.cz
 
@@ -8970,15 +9000,27 @@ end
 
 		local meta = yaw
 
-		if (t or not lateral) and aim.X * aim.X + aim.Z * aim.Z > 0.03 then meta = math.atan2(-aim.X, -aim.Z) end
+		if aim.X * aim.X + aim.Z * aim.Z > 0.03 then meta = math.atan2(-aim.X, -aim.Z) end
 
-		local k = 1 - math.exp(-S.GIRO * dt)
+		local k = 1 - math.exp(-(lateral and 14 or S.GIRO) * dt)
 		local metaPitch = GH.megaUp.activo and 0 or math.clamp(t and math.asin(math.clamp(aim.Y, -1, 1)) or pitchVuelo(aim), -math.rad(70), math.rad(70))
 
-		yaw = yaw + ((meta - yaw + math.pi) % (2 * math.pi) - math.pi) * k
+		local giroYaw = ((meta - yaw + math.pi) % (2 * math.pi) - math.pi) * k
+
+		yaw = yaw + giroYaw
 		pitch = pitch + ((metaPitch - pitch + math.pi) % (2 * math.pi) - math.pi) * k
 		local lado = lateral and (dash.tipo == "der" and 1 or -1) or eje("D", "A")
-		roll = roll + (-lado * math.rad(20) - roll) * (1 - math.exp(-9 * dt))
+		local paso = math.clamp(dt, 1 / 240, 1 / 30)
+		local rapidez = rootPart.AssemblyLinearVelocity.Magnitude
+		local curva = rapidez > 40 and math.clamp(giroYaw / math.max(dt, 1 / 240) * 0.07, -math.rad(18), math.rad(18)) or 0
+		giroSuave += (curva - giroSuave) * (1 - math.exp(-8 * paso))
+
+		local metaRoll = math.clamp(-lado * math.rad(S.LADEO) + giroSuave, -math.rad(32), math.rad(32))
+		local dif = (metaRoll - roll + math.pi) % (2 * math.pi) - math.pi
+		local w = S.LADEO_RESPUESTA
+
+		velRoll += (w * w * dif - 2 * w * velRoll) * paso
+		roll += velRoll * paso
 
 		local libre = GH.camLibre
 		if libre and not t and not GH.megaUp.activo and (math.abs(libre.pitch) > math.rad(70) or libre.roll ~= 0) then
@@ -8995,6 +9037,7 @@ end
 	GH.CazaApagar = function()
 		tEntrada, yaw = nil, nil
 		pitch, roll = 0, 0
+		velRoll, giroSuave = 0, 0
 		apagarBase()
 	end
 end)()
