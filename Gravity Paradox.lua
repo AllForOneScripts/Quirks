@@ -576,7 +576,7 @@ local AJUSTES = {
 			end },
 	{ id = "AGARRE_SOLTAR_RETROCEDER", nombre = "Soltar agarre al retroceder", tipo = "bool",
 			get = function() return AGARRE_SOLTAR_RETROCEDER end, set = function(v) AGARRE_SOLTAR_RETROCEDER = v end },
-	{ id = "PEGADO_DISTANCIA", nombre = "Dash adelante: engancharte si el objetivo está a menos de (studs, 0 = apagado)", tipo = "number", min = 0, max = 150,
+	{ id = "PEGADO_DISTANCIA", nombre = "Dash adelante: TP al objetivo en lock (0 = apagado)", tipo = "number", min = 0, max = 150,
 			get = function() return GH.PEGADO_DISTANCIA end, set = function(v) GH.PEGADO_DISTANCIA = v end },
 	{ id = "AGARRE_ACTIVO", nombre = "Agarre al objetivo tras el impulso", tipo = "bool",
 			get = function() return AGARRE_ACTIVO end, set = function(v) AGARRE_ACTIVO = v end },
@@ -1647,7 +1647,8 @@ local function ActualizarFuerzas()
 		local dtImp = math.clamp(ahora - dash.ult, 0, 0.1)
 		dash.ult = ahora
 
-		if GH.CazaControl() then
+		-- solo el dash adelante se guía; laterales y atrás van rectos (sin temblor)
+		if GH.CazaControl() and dash.tipo == "adelante" then
 			local quiere = GH.DashGuiado(dash.tipo)
 			local mezcla = dash.dir:Lerp(quiere, 1 - math.exp(-18 * dtImp))
 
@@ -4378,7 +4379,7 @@ function Pose.Actualizar(dt)
 	end
 
 	local poseMega = mega.agarre ~= nil or (mega.activo and dash.tipo == "adelante")
-	local dashLateral = mega.activo and mega.agarre == nil and dash.tipo == "atras"
+	local dashLateral = false -- el dash atrás lo lleva el director
 	local poseSubida = GH.megaUp.activo
 	local modo = poseMega and "mega" or (poseSubida and "megaup" or (P.turboOn and "turbo" or "normal"))
 
@@ -5466,7 +5467,7 @@ local function ObtenerObjetivoLock()
 			return ResolverObjetivoLock(tgt.Value)
 		end
 
-		return nil
+		-- valores inactivos: puede que otro lock publique solo por API
 	end
 
 	local api = rawget(ENV, "AFO_LOCK_API")
@@ -6457,9 +6458,10 @@ function IniciarDash(tipo)
 	if tipo == "adelante" and GH.PassiveBangActivo() then return end
 
 	if tipo == "adelante" then GH.AD.Dash() end
+	if tipo == "atras" then GH.AD.DashAtras() end
 
 	local pegado = tipo == "adelante" and GH.PEGADO_DISTANCIA > 0
-		and GH.ObjetivoDash(GH.DireccionMira(cam) or cam.CFrame.LookVector, GH.PEGADO_DISTANCIA)
+		and GH.ObjetivoDash(GH.DireccionMira(cam) or cam.CFrame.LookVector, math.huge)
 
 	if pegado then
 		dash.tipo, dash.dir, dash.t0 = tipo, dir, ahora
@@ -6843,6 +6845,11 @@ local function ActivarAntigravedad(estilo)
 	if isFloating or not (rootPart and humanoid) then return end
 
 	isFloating = true
+
+	for _, anim in ipairs({ animImpacto, animDespertar, animReSalto }) do
+		if anim and anim.IsPlaying then anim:Stop(0.15) end
+	end
+
 	GH.FinMegaSubida()
 	GH.holdTimer = 0
 	GH.tSuelo = 0
@@ -7318,6 +7325,173 @@ function GH.PasoSalida()
 end
 
 -- ══════════════════════════════════════════════════════════════════
+--  RÁFAGAS DE AIRE (capa extra sobre FX; no toca el FOV)
+-- ══════════════════════════════════════════════════════════════════
+;(function()
+	local V = {}
+	GH.Viento = V
+
+	local conn, carpeta, guia, rafagas, niebla
+	local estelas, helices, creados = {}, {}, {}
+	local fuerza, tAnillo, rapidoAntes = 0, 0, false
+
+	local function nuevo(clase, props, padre)
+		local o = Instance.new(clase)
+
+		for k, v in pairs(props) do o[k] = v end
+
+		o.Parent = padre
+		table.insert(creados, o)
+
+		return o
+	end
+
+	local function seq(a, b, c)
+		return NumberSequence.new({
+			NumberSequenceKeypoint.new(0, a), NumberSequenceKeypoint.new(0.25, b), NumberSequenceKeypoint.new(1, c),
+		})
+	end
+
+	local function estela(parte, p0, p1, vida, opacidad)
+		local a = nuevo("Attachment", { Position = p0 }, parte)
+		local b = nuevo("Attachment", { Position = p1 }, parte)
+		local t = nuevo("Trail", {
+			Attachment0 = a, Attachment1 = b, Lifetime = vida, FaceCamera = true, Enabled = false,
+			LightEmission = 0.7, Color = ColorSequence.new(Color3.fromRGB(235, 245, 255)),
+			Transparency = NumberSequence.new(opacidad, 1), WidthScale = NumberSequence.new(1, 0),
+		}, parte)
+
+		return t, a, b
+	end
+
+	local function emisor(textura, props)
+		local base = {
+			Texture = textura, Enabled = true, Rate = 0, LightEmission = 0.8,
+			Orientation = Enum.ParticleOrientation.VelocityParallel,
+			EmissionDirection = Enum.NormalId.Back,
+			Color = ColorSequence.new(Color3.fromRGB(230, 242, 255)),
+		}
+
+		for k, v in pairs(props) do base[k] = v end
+
+		return nuevo("ParticleEmitter", base, guia)
+	end
+
+	local function construir()
+		carpeta = nuevo("Folder", { Name = "AFO_Viento" }, workspace.CurrentCamera)
+		guia = nuevo("Part", {
+			Anchored = true, CanCollide = false, CanQuery = false, CanTouch = false,
+			Transparency = 1, Size = Vector3.new(13, 11, 1),
+		}, carpeta)
+
+		rafagas = emisor("rbxasset://textures/particles/sparkles_main.dds", {
+			Lifetime = NumberRange.new(0.18, 0.32), Speed = NumberRange.new(90, 150),
+			Size = seq(0.2, 0.7, 0), Squash = NumberSequence.new(2.8), Transparency = seq(1, 0.25, 1),
+		})
+
+		niebla = emisor("rbxasset://textures/particles/smoke_main.dds", {
+			Lifetime = NumberRange.new(0.25, 0.45), Speed = NumberRange.new(40, 80),
+			Size = seq(1, 2.6, 4), Squash = NumberSequence.new(1.6), Transparency = seq(1, 0.86, 1),
+			SpreadAngle = Vector2.new(8, 8),
+		})
+
+		-- manos y pies
+		for _, nombre in ipairs({ "LeftHand", "RightHand", "LeftFoot", "RightFoot", "Left Arm", "Right Arm", "Left Leg", "Right Leg" }) do
+			local parte = character:FindFirstChild(nombre)
+
+			if parte then
+				local y = string.find(nombre, " ") and -parte.Size.Y / 2 or 0
+				local t = estela(parte, Vector3.new(-0.2, y, 0), Vector3.new(0.2, y, 0), 0.22, 0.45)
+
+				table.insert(estelas, t)
+			end
+		end
+
+		-- dos cintas en espiral alrededor del cuerpo
+		for i = 0, 1 do
+			local t, a, b = estela(rootPart, Vector3.zero, Vector3.zero, 0.28, 0.55)
+
+			table.insert(helices, { t = t, a = a, b = b, fase = i * math.pi })
+		end
+	end
+
+	local function destruir()
+		for _, o in ipairs(creados) do pcall(function() o:Destroy() end) end
+
+		table.clear(creados)
+		table.clear(estelas)
+		table.clear(helices)
+		carpeta, guia, rafagas, niebla = nil, nil, nil, nil
+	end
+
+	local function paso(dt)
+		if not (isFloating and character and rootPart and rootPart.Parent) then
+			if carpeta then destruir() end
+			fuerza = 0
+
+			return
+		end
+
+		if not (carpeta and carpeta.Parent) then
+			destruir()
+			construir()
+		end
+
+		local vel = rootPart.AssemblyLinearVelocity
+		local v = vel.Magnitude
+		local meta = math.clamp((v - 55) / 300, 0, 1)
+
+		-- entra rápido y se apaga con suavidad
+		fuerza += (meta - fuerza) * (1 - math.exp(-(meta > fuerza and 14 or 5) * dt))
+
+		local dir = v > 1 and vel.Unit or rootPart.CFrame.LookVector
+		local arriba = math.abs(dir.Y) > 0.98 and Vector3.xAxis or Vector3.yAxis
+
+		guia.CFrame = CFrame.lookAt(rootPart.Position + dir * (10 + v * 0.05), rootPart.Position + dir * 100, arriba)
+		rafagas.Rate = fuerza > 0.03 and 20 + 130 * fuerza or 0
+		niebla.Rate = fuerza > 0.35 and 35 * fuerza or 0
+
+		for _, t in ipairs(estelas) do t.Enabled = fuerza > 0.08 end
+
+		local marco = rootPart.CFrame:ToObjectSpace(CFrame.lookAt(rootPart.Position, rootPart.Position + dir, arriba))
+
+		for _, h in ipairs(helices) do
+			local ang = os.clock() * 11 + h.fase
+			local radial = marco:VectorToWorldSpace(Vector3.new(math.cos(ang), math.sin(ang), 0))
+
+			h.a.Position = radial * 2.6
+			h.b.Position = radial * 3.1
+			h.t.Enabled = fuerza > 0.4
+		end
+
+		-- estampido al romper a velocidad alta y anillos mientras se mantiene
+		local rapido = v > 300
+
+		if rapido and (not rapidoAntes or os.clock() - tAnillo > 0.45) then
+			local grande = not rapidoAntes
+
+			tAnillo = os.clock()
+			pcall(FX.AnilloShigaraki, rootPart.Position - dir * 4, dir, grande and 3 or 2, grande and 30 or 13,
+				grande and 0.45 or 0.3, grande and 0.35 or 0.65, 0)
+		end
+
+		rapidoAntes = rapido
+	end
+
+	function V.Iniciar()
+		V.Detener()
+		conn = RunService.Heartbeat:Connect(paso)
+	end
+
+	function V.Detener()
+		if conn then conn:Disconnect() end
+
+		conn = nil
+		destruir()
+	end
+end)()
+
+-- ══════════════════════════════════════════════════════════════════
 --  DIRECTOR DE ANIMACIONES + COMBO  (ajusta los tiempos en GH.AD.CFG)
 -- ══════════════════════════════════════════════════════════════════
 ;(function()
@@ -7349,12 +7523,19 @@ end
 
 	local CFG = {
 		ARRANQUE_VEL = 3.5,      -- 0.96 -> 1.64 muy rápido
-		SALIDA_VEL = 1.5,        -- 2.23 -> 2.40
-		FRENO_VEL = 1.0,
+		SALIDA_VEL = 1.0,        -- frenado normal 2.23 -> 2.40 (sin acelerar)
+		FRENO_SALIDA_VEL = 1.5,  -- forzoso, parte 1
+		FRENO_VEL = 1.6,         -- forzoso, animación 2
+		FADE_ACTIVAR = 0.7,      -- salida suave al final de la activación
+		SUBIDA_MEGA_VEL = 0.35,  -- loop 4.40-4.80 lento
+		ATRAS_DASH_VEL = 1.2,
+		BRAZOS_TRAS_CORTO = 1.8, -- quieto antes de cambiar de pose (+50 %)
+		BRAZOS_TRAS = 4.05,
+		ROTAR = 9,               -- s entre poses de quieto
 		CERCA_VEL = 2.0,         -- 0 -> 0.66
 		CERCA_VENTANA = 1.0,     -- s desde activar el vuelo
 		CERCA_ALTURA = 12,
-		ROCE_ALTURA = 2.0,
+		ROCE_ALTURA = 2.5,       -- 25 % más sensible
 		SUELO_G4V2 = 5,
 		ALCANCE_GOLPE = 12,
 		VENTANA_GOLPE = 1.2,     -- s tras el dash para acertar
@@ -7362,7 +7543,6 @@ end
 		VIDA_HERIDO = 0.35,
 		VIDA_ALT = 0.70,
 		QUIETO_LARGO_TRAS = 2.5,
-		BRAZOS_EXTRA = 1.5,      -- retraso de brazos cuando ya está la de quieto largo
 	}
 	AD.CFG = CFG
 
@@ -7374,6 +7554,9 @@ end
 	local espacioActivacion, interrumpir, golpeAcertado = false, false, false
 	local pendiente, baja, brazosElegido = nil, nil, nil
 	local combo = nil     -- estado del combo
+	local TIEMPOS = { 0.47, 0.47, 0.53, 0.68 } -- del combo de Fly
+	local VENTANA_COMBO, MIN_CLIC = 1.0, 0.08
+	local tClic, vidaPrevia, vidaLock = 0, 0, nil
 	local raton = false
 	local tokenApagado = 0
 
@@ -7561,17 +7744,24 @@ end
 
 	function AD.Soltar(fade)
 		limpiar({}, fade)
-		S.e, S.t0 = "normal", tick()
+		PEspacioPaso(false)
+
+		if not (isFloating and (S.e == "activSalto" or S.e == "activTecla")) then
+			S.e, S.t0 = "normal", tick()
+		end
 		combo = nil
 		pendiente = nil
 	end
 
 	local function cambiar(e)
-		-- la de acercamiento se apaga sin avanzar más (0.5 s)
+		-- la de acercamiento se apaga sin avanzar: 0.5 s si falla, al instante si impacta
 		if S.e == "acercar" and e ~= "acercar" and p.acercar and activas[p.acercar] then
 			p.acercar:AdjustSpeed(0)
-			soltar(p.acercar, 0.5)
+			soltar(p.acercar, (golpeAcertado or S.impacto) and 0.1 or 0.5)
 		end
+
+		S.impacto = false
+		if e ~= "normal" then PEspacioPaso(false) end
 
 		S.e, S.t0, S.fase = e, tick(), 1
 	end
@@ -7612,75 +7802,94 @@ end
 		t.TimePosition = ini
 		activas[t] = true
 
-		combo = { n = n, v2 = v2, t = t, ini = ini, fin = fin, vel = vel, t0 = tick(), pend = false, listo = nil }
+		combo = { n = n, v2 = v2, t = t, ini = ini, fin = fin, vel = vel, t0 = tick(), pend = false }
 	end
 
 	local function clicGolpe()
 		if not (_isActive and isFloating and not isSlamming and rootPart and humanoid) then return end
-		if rawget(ENV, "AFO_FLYSTATE") == true or aturdido() or P.bloq.activo then return end
+
+		local ahora = tick()
+
+		if ahora - tClic < MIN_CLIC then return end
+
+		tClic = ahora
+
+		if rawget(ENV, "AFO_FLYSTATE") == true or P.bloq.activo then return end
 
 		local enDash = mega.activo or mega.agarre ~= nil or P.pausaDash
-		local acierta = tDashGolpe > 0 and tick() - math.max(tDashGolpe, tDashFin) <= CFG.VENTANA_GOLPE and enemigoCerca()
+		local acierta = tDashGolpe > 0 and ahora - math.max(tDashGolpe, tDashFin) <= CFG.VENTANA_GOLPE and enemigoCerca()
 
 		if enDash and not acierta then return end
-
-		if combo then
-			if combo.listo then combo.pend = true end
-
-			return
-		end
 
 		if acierta then
 			golpeAcertado = true
 			tDashGolpe = -10
-
-			if mega.activo then TerminarMega() end
 		end
 
-		pendiente = nil
+		-- dentro de la secuencia: el clic queda guardado para el siguiente golpe
+		if combo and combo.n < 4 and not combo.caducado then
+			combo.pend = true
 
+			return
+		end
+
+		-- tras el 4º, o pasada la ventana, se empieza de nuevo
+		if combo and ahora - combo.t0 < TIEMPOS[combo.n] then return end
+
+		if aturdido() then return end
+
+		if acierta and mega.activo then TerminarMega() end
+
+		pendiente = nil
 		cambiar("combo")
 		iniciarPaso(1, acierta)
 	end
 
-	local function pasoCombo()
+	local function pasoCombo(mueve)
 		local c = combo
 		local t = c.t
+		local estado = humanoid:GetState()
 
-		-- un stun a mitad de combo lo corta
-		if aturdido() then
+		if humanoid.PlatformStand or estado == Enum.HumanoidStateType.Ragdoll or estado == Enum.HumanoidStateType.Physics then
 			soltar(t, 0.1)
 			combo = nil
 			cambiar("normal")
 
 			return
 		end
-		local fin = c.fin or math.max(largo(t, 0.6) - 0.04, 0.1)
-		local dur = math.min((fin - c.ini) / c.vel, 6)
+
 		local el = tick() - c.t0
+		-- v2 usa sus tramos; el resto, el ritmo de Fly sin recortar la animación
+		local dur = c.fin and (c.fin - c.ini) / c.vel or TIEMPOS[c.n]
 
-		if not c.listo and (el >= dur or (t.Length > 0 and t.TimePosition >= fin)) then
-			c.listo = tick()
+		if el >= dur and c.n < 4 and not c.caducado and (c.pend or raton) then
+			iniciarPaso(c.n + 1, c.v2)
 
-			if t.IsPlaying then t:AdjustSpeed(0) end
+			return
 		end
 
-		if c.listo then
-			if c.n < 4 and (c.pend or raton) then
-				iniciarPaso(c.n + 1, c.v2)
+		if el > dur + VENTANA_COMBO then c.caducado = true end
 
-				return
-			end
+		local terminado
 
-			local espera = tick() - c.listo
+		if c.fin then
+			terminado = el >= dur
 
-			if espera > 0.25 then soltar(t, 0.18) end
+			if terminado and t.IsPlaying then t:AdjustSpeed(0) end
+		else
+			terminado = el > 0.1 and (not t.IsPlaying or (t.Length > 0 and t.TimePosition >= t.Length - 0.2))
+		end
 
-			if c.n == 4 or espera > 1.0 then
-				soltar(t, 0.15)
-				combo = nil
-				cambiar("normal")
-			end
+		if terminado and (not c.fin or el > dur + 0.15) then soltar(t, 0.25) end
+
+		local fuera = (c.n == 4 and terminado and el >= dur)
+			or (c.caducado and (terminado or mueve))
+			or el > 6
+
+		if fuera then
+			soltar(t, 0.25)
+			combo = nil
+			cambiar("normal")
 		end
 	end
 
@@ -7692,6 +7901,7 @@ end
 		if p.apagado and p.apagado.IsPlaying then p.apagado:Stop(0.1) end
 
 		combo, pendiente, baja, brazosElegido = nil, nil, nil, nil
+		S.sinEmpezar = true
 		interrumpir = false
 		espacioActivacion = estilo ~= "fly"
 		cambiar(estilo == "fly" and "activTecla" or "activSalto")
@@ -7709,15 +7919,22 @@ end
 		if lock then
 			local d = lock.Position - rootPart.Position
 			local hum = lock.Parent:FindFirstChildOfClass("Humanoid")
-			local debajo = -d.Y > 25 and Vector3.new(d.X, 0, d.Z).Magnitude > 10
+			local debajo = -d.Y >= 25 and Vector3.new(d.X, 0, d.Z).Magnitude < 40
 
-			pendiente = (debajo and hum and hum.Health < 80) and "picada" or "acercar"
+			vidaLock = hum and hum.Health
+			pendiente = debajo and "picada" or "acercar"
 		elseif tick() - tActivado <= CFG.CERCA_VENTANA and holgura() <= CFG.CERCA_ALTURA then
 			pendiente = "cerca"
 		else
 			-- Primer dash y spam usan el mismo loop (falta el ID de la de arranque).
 			pendiente = "loop"
 		end
+	end
+
+	function AD.DashAtras()
+		combo = nil
+		pendiente = "atrasDash"
+		interrumpir = false
 	end
 
 	-- desactivar el vuelo con poca altura (la caída épica va por su lado)
@@ -7755,6 +7972,12 @@ end
 
 		if not isHoldingSpace then espacioActivacion = false end
 
+		if S.sinEmpezar then S.t0, S.sinEmpezar = ahora, false end
+
+		-- recibir daño cuenta como moverse
+		if humanoid.Health < vidaPrevia - 0.5 then S.movido = ahora end
+		vidaPrevia = humanoid.Health
+
 		-- S corta la inercia del dash hacia adelante
 		if Sk and mega.activo and dash.tipo == "adelante" and tS > dash.t0 then
 			TerminarMega()
@@ -7773,7 +7996,8 @@ end
 			if mega.activo and dash.t0 > combo.t0 then
 				combo = nil
 			else
-				pasoCombo()
+				PEspacioPaso(false)
+				pasoCombo(mueve)
 
 				return
 			end
@@ -7814,8 +8038,13 @@ end
 		-- ¿sigue vigente el estado con duración propia?
 		if e == "activSalto" or e == "activTecla" then
 			local t = e == "activSalto" and p.activSalto or p.activTecla
+			local total = largo(t, 3)
+			local fade = math.min(CFG.FADE_ACTIVAR, total * 0.45)
+			local corta = interrumpir or bajando or rapido or dashAd
 
-			if interrumpir or bajando or rapido or dashAd or el >= largo(t, 3) - 0.2 then
+			if corta or el >= total - fade then
+				S.fadeProx = corta and 0.35 or fade
+				S.suaveHasta = ahora + S.fadeProx
 				cambiar("normal")
 			end
 		elseif e == "picada" then
@@ -7823,8 +8052,24 @@ end
 				soltar(p.picada, 0.08)
 				cambiar("normal")
 			end
+		elseif e == "atrasDash" then
+			local t = p.dashAtras
+			local corta = (interrumpir and el > 0.1) or raton or bajando or subiendo
+
+			if corta or (t and t.Length > 0 and t.TimePosition >= math.min(0.92, t.Length) - 0.05) or el >= 0.92 / CFG.ATRAS_DASH_VEL then
+				S.fadeProx = corta and 0.15 or 0.3
+				cambiar("normal")
+			end
 		elseif e == "acercar" then
-			if golpeAcertado or (not dashAd and ahora - tDashFin > CFG.VENTANA_GOLPE) then
+			local lock = ObtenerObjetivoLock()
+			local hum = lock and lock.Parent:FindFirstChildOfClass("Humanoid")
+
+			-- impacto: golpe al objetivo o choque contra el suelo
+			if el > 0.15 and ((hum and vidaLock and hum.Health < vidaLock and enemigoCerca()) or holgura() <= CFG.ROCE_ALTURA) then
+				S.impacto, S.sinLoop = true, dash.t0 -- este dash ya no pasa al loop
+			end
+
+			if golpeAcertado or S.impacto or (not dashAd and ahora - tDashFin > CFG.VENTANA_GOLPE) then
 				cambiar("normal")
 			end
 		elseif e == "cerca" then
@@ -7839,7 +8084,7 @@ end
 
 		if libre then
 			local enLoop = e == "loop" or e == "roce"
-			local sigueDash = dashAd or (enLoop and ahora - tDashFin < CFG.GRACIA_DASH)
+			local sigueDash = (dashAd and S.sinLoop ~= dash.t0) or (enLoop and ahora - tDashFin < CFG.GRACIA_DASH)
 
 			if bajando then
 				if e ~= "baja" then
@@ -7876,7 +8121,7 @@ end
 
 		if e == "activSalto" then
 			local t = usa(p.activSalto)
-			poner(t, math.min(el, largo(t, 3) - 0.05), 1, 0.15)
+			poner(t, math.min(el, largo(t, 3) - 0.05), 1, 0.2)
 		elseif e == "activTecla" then
 			local t = usa(p.activTecla)
 			poner(t, math.min(el, largo(t, 3) - 0.05), 1, 0.15)
@@ -7886,7 +8131,11 @@ end
 			salidaFade = 0.08
 		elseif e == "acercar" then
 			local t = usa(p.acercar)
-			poner(t, math.min(el, largo(t, 5) - 0.05), el < largo(t, 5) and 1 or 0, 0.1)
+			-- arranque acelerado (2.5x) que baja suave a 1x
+			local caida = math.exp(-el / 0.25)
+			local pos = el + 1.5 * 0.25 * (1 - caida)
+
+			poner(t, math.min(pos, largo(t, 5) - 0.05), pos < largo(t, 5) and 1 + 1.5 * caida or 0, 0.15)
 		elseif e == "cerca" then
 			tramo(usa(p.cerca), 0, 0.66, CFG.CERCA_VEL, el, 0.08)
 		elseif e == "loop" then
@@ -7915,7 +8164,7 @@ end
 			end
 		elseif e == "freno" then
 			if S.fase == 1 then
-				if tramo(usa(p.rapido), 2.23, 2.40, CFG.SALIDA_VEL, el, 0.05) then
+				if tramo(usa(p.rapido), 2.23, 2.40, CFG.FRENO_SALIDA_VEL, el, 0.05) then
 					S.fase, S.t0 = 2, ahora
 				end
 
@@ -7931,6 +8180,9 @@ end
 					cambiar("normal")
 				end
 			end
+		elseif e == "atrasDash" then
+			poner(usa(p.dashAtras), math.min(el * CFG.ATRAS_DASH_VEL, 0.92), CFG.ATRAS_DASH_VEL, 0.1)
+			salidaFade = 0.25
 		elseif e == "baja" then
 			if baja == "rapida" then
 				local dIni = largo(p.bajaRapidaIni, 0.6) - 0.08
@@ -7947,16 +8199,25 @@ end
 
 		-- ── capa normal (subida / atrás / movimiento / quieto) ──
 		if S.e == "normal" then
+			local recienMovido = ahora - (S.movido or -10) < 0.6
+			local herido = vida() <= CFG.VIDA_HERIDO
 			local quietoAhora = not mueve and not subiendo and not dashAd
+			local suave = ahora < (S.suaveHasta or 0)
+			local megaArriba = GH.megaUp.activo and subiendo
 
-			if quietoAhora then P.quieto += dt else P.quieto = 0 end
+			if quietoAhora and (herido or not recienMovido) then P.quieto += dt else P.quieto = 0 end
 
-			if subiendo and not espacioActivacion then
+			-- subida normal: la animación original del script
+			PEspacioPaso(subiendo and not megaArriba and not espacioActivacion)
+
+			if megaArriba then
 				S.sub = S.sub or ahora
-				vaiven(usa(p.acercar), 4.40, 4.80, 1, ahora - S.sub, 0.15)
-				PQuitarLateral(0.15)
+				vaiven(usa(p.acercar), 4.40, 4.80, CFG.SUBIDA_MEGA_VEL, ahora - S.sub, 0.35)
+				PQuitarLateral(0.3)
 				brazosElegido = nil
-			elseif quietoAhora and vida() <= CFG.VIDA_HERIDO then
+			elseif P.espacio then
+				S.sub, brazosElegido = nil, nil
+			elseif quietoAhora and herido then
 				S.sub = nil
 				S.her = S.her or ahora
 				vaiven(usa(p.activSalto), 0.75, 0.85, 1, ahora - S.her, 0.25)
@@ -7965,59 +8226,73 @@ end
 			else
 				S.sub, S.her = nil, nil
 
-				local soloAtras = ks and not kw
+				-- al soltar A/D la pose se sostiene un instante (enlaza con el doble toque)
+				local lado = ka and not kd and "A" or (kd and not ka and "D") or nil
 
-				if soloAtras then
+				if lado then
+					S.lado, S.ladoHasta = lado, ahora + 0.32
+				elseif ks or ahora > (S.ladoHasta or 0) then
+					S.lado = nil
+				end
+
+				if ks and not kw then
 					S.atr = S.atr or ahora
 					vaiven(usa(p.atras), 0.13, 0.23, 0.5, ahora - S.atr, 0.25)
 				else
 					S.atr = nil
 
-					if (kw or ka or kd) and T.mf then
+					if (kw or S.lado) and T.mf then
 						usa(T.mf)
 
 						if not activas[T.mf] or not T.mf.IsPlaying then
-							T.mf:Play(0.15)
+							T.mf:Play(suave and 0.6 or 0.35)
 							activas[T.mf] = true
 						end
 					end
 				end
 
-				if ka and not kd then
-					if not P.lat.activo then PLateral(POSE_N.INICIO_A) end
-				elseif kd and not ka then
-					if not P.lat.activo then PLateral(POSE_N.INICIO_D) end
+				if S.lado then
+					-- se llama siempre: así izquierda <-> derecha interpola en vez de cortar
+					PLateral(S.lado == "A" and POSE_N.INICIO_A or POSE_N.INICIO_D)
 				else
-					PQuitarLateral(0.15)
+					PQuitarLateral(0.35)
 				end
 
-				local largoQuieto = P.quieto >= POSE_N.TIEMPO_QUIETO and ahora - tActivado > CFG.QUIETO_LARGO_TRAS
+				local enPose = quietoAhora and P.quieto > 0.05
+				local largoQuieto = enPose and ahora - tActivado > CFG.QUIETO_LARGO_TRAS
 
 				if largoQuieto and p.quietoLargo then
 					usa(p.quietoLargo)
 
 					if not activas[p.quietoLargo] or not p.quietoLargo.IsPlaying then
-						p.quietoLargo:Play(0.45)
+						p.quietoLargo:Play(suave and 0.7 or 0.35)
 						activas[p.quietoLargo] = true
 					end
 				end
 
-				local retraso = POSE_N.TIEMPO_QUIETO + (largoQuieto and CFG.BRAZOS_EXTRA or 0)
+				local retraso = largoQuieto and CFG.BRAZOS_TRAS or CFG.BRAZOS_TRAS_CORTO
 
 				if P.quieto >= retraso then
+					-- 14401948904: 50 % con vida llena, 0 % con 70 % o menos
+					local prob = math.clamp((vida() - CFG.VIDA_ALT) / (1 - CFG.VIDA_ALT), 0, 1) * 0.5
+
 					if not brazosElegido then
-						-- 14401948904: 50 % con vida llena, 0 % con 70 % o menos
-						local prob = math.clamp((vida() - CFG.VIDA_ALT) / (1 - CFG.VIDA_ALT), 0, 1) * 0.5
 						brazosElegido = (p.brazosAlt and math.random() < prob) and p.brazosAlt or T.bra
+						S.tPose = ahora
+					elseif ahora - S.tPose >= CFG.ROTAR then
+						-- rotación: con vida llena alterna siempre; con menos, cada vez menos
+						local otra = brazosElegido == T.bra and p.brazosAlt and math.random() < prob * 2
+
+						brazosElegido = otra and p.brazosAlt or T.bra
+						S.tPose = ahora
 					end
 
-					-- si bajas de 70 % mientras suena, vuelve a los brazos cruzados
-					if brazosElegido == p.brazosAlt and vida() <= CFG.VIDA_ALT then brazosElegido = T.bra end
+					if brazosElegido == p.brazosAlt and prob <= 0 then brazosElegido = T.bra end
 
 					usa(brazosElegido)
 
 					if brazosElegido and (not activas[brazosElegido] or not brazosElegido.IsPlaying) then
-						brazosElegido:Play(0.35)
+						brazosElegido:Play(0.6)
 						activas[brazosElegido] = true
 					end
 				else
@@ -8025,13 +8300,14 @@ end
 				end
 			end
 		else
-			S.sub, S.her, S.atr = nil, nil, nil
+			S.sub, S.her, S.atr, S.lado = nil, nil, nil, nil
 			P.quieto = 0
 			brazosElegido = nil
-			PQuitarLateral(0.12)
+			PQuitarLateral(0.2)
 		end
 
-		limpiar(quiero, salidaFade)
+		limpiar(quiero, S.fadeProx or salidaFade)
+		S.fadeProx = nil
 
 		-- pose base congelada, como antes (la tapa la de quieto largo)
 		if T.est then
@@ -8057,6 +8333,8 @@ end
 		table.clear(normales)
 		marcaStun(true)
 
+		ID.dashAtras = ID.frenado
+
 		for nombre, id in pairs(ID) do
 			local accion = nombre == "quietoLargo" and Enum.AnimationPriority.Action2
 				or (nombre == "atras" or nombre == "brazosAlt") and Enum.AnimationPriority.Action3
@@ -8066,7 +8344,7 @@ end
 
 			if t then
 				t.Priority = accion
-				t.Looped = not (nombre:sub(1, 1) == "g")
+				t.Looped = not (nombre:sub(1, 1) == "g" or nombre:sub(1, 5) == "activ")
 				p[nombre] = t
 			end
 		end
@@ -8079,15 +8357,18 @@ end
 			if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 				raton = true
 				interrumpir = true
+				S.movido = tick()
 				clicGolpe()
 			elseif kc == Enum.KeyCode.S then
 				tS = tick()
 				interrumpir = true
 			elseif kc == Enum.KeyCode.W or kc == Enum.KeyCode.A or kc == Enum.KeyCode.D
-				or kc == Enum.KeyCode.Space or kc == Enum.KeyCode.LeftControl or kc == TECLA_DASH then
+				or kc == Enum.KeyCode.Space or kc == Enum.KeyCode.LeftControl then
 				interrumpir = true
 			end
 		end))
+
+		if GH.Viento then GH.Viento.Iniciar() end
 
 		table.insert(conns, UserInputService.InputEnded:Connect(function(input)
 			if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
@@ -8097,6 +8378,8 @@ end
 	end
 
 	function AD.Destruir()
+		if GH.Viento then GH.Viento.Detener() end
+
 		for _, c in ipairs(conns) do c:Disconnect() end
 
 		table.clear(conns)
@@ -8476,7 +8759,9 @@ end
 		VEL_COMBATE = 210,
 		VEL_POSTCOMB = 380,
 		ARRANQUE = 0.06,
-		ZONA_MUERTA_PITCH = 28,
+		ZONA_MUERTA_PITCH = 6,
+		SESGO_PITCH = 10,     -- la cámara en reposo mira algo hacia abajo
+		PITCH_TOPE = 50,      -- con esta mirada ya subes/bajas al máximo
 		DIST_GOLPE = 4.5,
 		ALCANCE_LOCK = 200,
 		GIRO = 45,
@@ -8510,6 +8795,13 @@ end
 		return nil
 	end
 
+	local function pitchVuelo(aim)
+		local p = math.asin(math.clamp(aim.Y, -1, 1)) + math.rad(S.SESGO_PITCH)
+		local zona, tope = math.rad(S.ZONA_MUERTA_PITCH), math.rad(S.PITCH_TOPE)
+
+		return math.sign(p) * math.clamp((math.abs(p) - zona) / (tope - zona), 0, 1) * math.rad(85)
+	end
+
 	local function ejes()
 		local aim = GH.DireccionMira() or rootPart.CFrame.LookVector
 		local plano = horizontal(aim, GH.yawSuave or Vector3.zAxis)
@@ -8523,9 +8815,7 @@ end
 			fwd = dist > 0.1 and d.Unit or plano
 			plano = horizontal(d, plano)
 		else
-			local p = math.asin(math.clamp(aim.Y, -1, 1))
-			local zona, maximo = math.rad(S.ZONA_MUERTA_PITCH), math.rad(85)
-			local e = math.sign(p) * math.clamp((math.abs(p) - zona) / (maximo - zona), 0, 1) * maximo
+			local e = pitchVuelo(aim)
 
 			fwd = plano * math.cos(e) + Y * math.sin(e)
 		end
@@ -8671,6 +8961,8 @@ end
 			if d.Magnitude > 0.1 then aim = d.Unit end
 		end
 
+		local lateral = mega.activo and (dash.tipo == "izq" or dash.tipo == "der")
+
 		if not yaw then
 			local l = rootPart.CFrame.LookVector
 			yaw = math.atan2(-l.X, -l.Z)
@@ -8678,14 +8970,15 @@ end
 
 		local meta = yaw
 
-		if aim.X * aim.X + aim.Z * aim.Z > 0.03 then meta = math.atan2(-aim.X, -aim.Z) end
+		if (t or not lateral) and aim.X * aim.X + aim.Z * aim.Z > 0.03 then meta = math.atan2(-aim.X, -aim.Z) end
 
 		local k = 1 - math.exp(-S.GIRO * dt)
-		local metaPitch = GH.megaUp.activo and 0 or math.clamp(math.asin(math.clamp(aim.Y, -1, 1)), -math.rad(70), math.rad(70))
+		local metaPitch = GH.megaUp.activo and 0 or math.clamp(t and math.asin(math.clamp(aim.Y, -1, 1)) or pitchVuelo(aim), -math.rad(70), math.rad(70))
 
 		yaw = yaw + ((meta - yaw + math.pi) % (2 * math.pi) - math.pi) * k
 		pitch = pitch + ((metaPitch - pitch + math.pi) % (2 * math.pi) - math.pi) * k
-		roll = envolverRoll(roll, -eje("D", "A") * math.rad(20), dt)
+		local lado = lateral and (dash.tipo == "der" and 1 or -1) or eje("D", "A")
+		roll = roll + (-lado * math.rad(20) - roll) * (1 - math.exp(-9 * dt))
 
 		local libre = GH.camLibre
 		if libre and not t and not GH.megaUp.activo and (math.abs(libre.pitch) > math.rad(70) or libre.roll ~= 0) then
