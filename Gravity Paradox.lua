@@ -575,8 +575,6 @@ local AJUSTES = {
 			end },
 	{ id = "AGARRE_SOLTAR_RETROCEDER", nombre = "Soltar agarre al retroceder", tipo = "bool",
 			get = function() return AGARRE_SOLTAR_RETROCEDER end, set = function(v) AGARRE_SOLTAR_RETROCEDER = v end },
-	{ id = "PEGADO_DISTANCIA", nombre = "Dash adelante: engancharte si el objetivo está a menos de (studs, 0 = apagado)", tipo = "number", min = 0, max = 150,
-			get = function() return GH.PEGADO_DISTANCIA end, set = function(v) GH.PEGADO_DISTANCIA = v end },
 	{ id = "AGARRE_ACTIVO", nombre = "Agarre al objetivo tras el impulso", tipo = "bool",
 			get = function() return AGARRE_ACTIVO end, set = function(v) AGARRE_ACTIVO = v end },
 	{ id = "AGARRE_DISTANCIA", nombre = "Distancia 'cerca' del agarre (studs)", tipo = "number", min = 2, max = 80,
@@ -6140,8 +6138,6 @@ local function RevisarAgarre(dt)
 	return true
 end
 
-GH.PEGADO_DISTANCIA = 120
-
 function GH.PassiveBangActivo()
 	local api = rawget(ENV, "AFO_PASSIVEBANG_API")
 
@@ -6365,7 +6361,7 @@ local function MegaPaso(dt)
 	if isFloating then
 		local cam = workspace.CurrentCamera
 		local mira = cam and (GH.DireccionMira(cam) or cam.CFrame.LookVector)
-		local objetivo = mira and GH.ObjetivoDash(mira, 150)
+		local objetivo = mira and GH.ObjetivoDash(mira, math.huge)
 
 		if objetivo then GH.Predecir(objetivo) end
 	end
@@ -6442,8 +6438,8 @@ function IniciarDash(tipo)
 
 	if tipo == "adelante" and GH.PassiveBangActivo() then return end
 
-	local pegado = tipo == "adelante" and GH.PEGADO_DISTANCIA > 0
-		and GH.ObjetivoDash(GH.DireccionMira(cam) or cam.CFrame.LookVector, GH.PEGADO_DISTANCIA)
+	local pegado = tipo == "adelante"
+		and GH.ObjetivoDash(GH.DireccionMira(cam) or cam.CFrame.LookVector, math.huge)
 
 	if pegado then
 		dash.tipo, dash.dir, dash.t0 = tipo, dir, ahora
